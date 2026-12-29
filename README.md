@@ -70,7 +70,7 @@ uv run python -m muse_harvester.download_mihomo
 ```bash
 uv run python run.py
 ```
-Open `http://127.0.0.1:8765` in your browser (use `--host`, `--port`, or `--no-browser` to customize).
+Open `http://127.0.0.1:8765` in your browser (use `--host`, `--port`, `--no-browser`, or `--demo` to run in isolated demo mode with synthetic data for previews/screen recording).
 
 ---
 

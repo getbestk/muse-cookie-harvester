@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import SCREENSHOTS_DIR, UPLOADED_CLASH_YAML, ensure_dirs
 from .db import Database
+from .demo import DEMO_DB_PATH, DemoBatchOrchestrator, DemoProxyManager, seed_demo_database
 from .download_mihomo import download_mihomo
 from .exporter import (
     export_cookie_header_txt,
@@ -36,16 +38,26 @@ from .proxy_manager import ProxyManager, parse_clash_proxies
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
-db = Database()
+DEMO_MODE = os.environ.get("MUSE_HARVESTER_DEMO", "").strip().lower() in ("1", "true", "yes")
+
+db = Database(DEMO_DB_PATH if DEMO_MODE else None) if DEMO_MODE else Database()
 event_bus = EventBus()
-proxy_manager = ProxyManager(db)
-orchestrator = BatchOrchestrator(db, proxy_manager, event_bus)
+proxy_manager: ProxyManager = DemoProxyManager(db) if DEMO_MODE else ProxyManager(db)
+orchestrator: BatchOrchestrator = (
+    DemoBatchOrchestrator(db, proxy_manager, event_bus)
+    if DEMO_MODE
+    else BatchOrchestrator(db, proxy_manager, event_bus)
+)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     ensure_dirs()
+    if DEMO_MODE and DEMO_DB_PATH.exists():
+        DEMO_DB_PATH.unlink(missing_ok=True)
     await db.init()
+    if DEMO_MODE:
+        await seed_demo_database(db)
     await proxy_manager.reload()
     yield
     await orchestrator.stop()
@@ -65,6 +77,7 @@ async def index() -> FileResponse:
 @app.get("/api/overview")
 async def get_overview() -> dict[str, Any]:
     return {
+        "demo_mode": DEMO_MODE,
         "stats": await db.get_stats(),
         "orchestrator": orchestrator.get_status(),
         "proxy_summary": proxy_manager.status_summary,
@@ -317,6 +330,20 @@ async def push_muse2api(req: PushMuse2ApiRequest) -> dict[str, Any]:
     targets = [t for t in targets if t.get("hatch_sess")]
     if not targets:
         raise HTTPException(status_code=400, detail="没有可推送的已提取 Cookie 账号")
+
+    if DEMO_MODE:
+        result = {
+            "total": len(targets),
+            "succeeded": len(targets),
+            "failed": 0,
+            "mode": "demo",
+            "details": [{"email": t["email"], "ok": True, "status": 200} for t in targets],
+        }
+        await db.add_event(
+            f"[DEMO] 模拟推送 muse2api 完成: 成功 {result['succeeded']}/{result['total']}",
+            level="success",
+        )
+        return result
 
     result = await push_accounts_to_muse2api(targets, gateway_url=gateway_url, admin_key=admin_key)
     await db.add_event(

@@ -398,6 +398,8 @@ function clearLogView() {
 
 async function loadOverview() {
   const data = await api("/api/overview");
+  const demoEl = document.getElementById("demoBadge");
+  if (demoEl) demoEl.style.display = data.demo_mode ? "" : "none";
   currentSettings = data.settings || {};
   renderStats(data.stats);
   renderOrchestrator(data.orchestrator);

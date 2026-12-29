@@ -70,7 +70,7 @@ uv run python -m muse_harvester.download_mihomo
 ```bash
 uv run python run.py
 ```
-浏览器将自动打开 `http://127.0.0.1:8765`（支持 `--host`、`--port`、`--no-browser` 参数）。
+浏览器将自动打开 `http://127.0.0.1:8765`（支持 `--host`、`--port`、`--no-browser`；传入 `--demo` 可启动全脱敏模拟演示模式，方便录制演示视频而不暴露真实账号与节点）。
 
 ---
 

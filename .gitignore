@@ -1,0 +1,16 @@
+# Sensitive runtime data (SQLite DB, cookies, screenshots, logs, generated proxy configs)
+data/
+*.db
+*.sqlite
+*.sqlite3
+
+# Local binaries & virtualenvs
+bin/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.env
+*.log

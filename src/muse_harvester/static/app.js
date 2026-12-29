@@ -1,0 +1,850 @@
+let currentSettings = {};
+let accountsCache = [];
+let lastOrchestrator = null;
+let lastProxySummary = null;
+let selectedIds = new Set();
+let searchTimer = null;
+
+const I18N = {
+  zh: {
+    "tab.accounts": "账号与任务",
+    "tab.proxies": "代理节点池",
+    "tab.export": "导出与推送",
+    "tab.settings": "风控与设置",
+    "state.idle": "空闲",
+    "state.running": "运行中",
+    "state.paused": "已暂停",
+    "state.circuit_broken": "已风控熔断",
+    "state.stopping": "正在停止...",
+    "proxy.loading": "代理初始化中...",
+    "circuit.title": "⚡ 已触发全局风控熔断暂停：",
+    "circuit.resume": "解除熔断并继续",
+    "stat.total": "账号总数",
+    "stat.pending": "待处理",
+    "stat.success": "成功提取",
+    "stat.verify": "需验证 / 2FA",
+    "stat.banned": "失效 / 被封",
+    "stat.transient": "超时 / 代理异常",
+    "card.workers": "任务控制与并发 Worker 状态",
+    "card.logs": "实时运行日志",
+    "card.proxies": "多节点 Mihomo Sidecar 代理池",
+    "card.exportLocal": "本地多格式导出",
+    "card.pushM2a": "一键推送至 muse2api 账号池 (Admin API)",
+    "card.settings": "并发、防风控与代理设置",
+    "btn.start": "▶ 开始处理待跑账号",
+    "btn.pause": "⏸ 暂停",
+    "btn.resume": "▶ 继续",
+    "btn.stop": "⏹ 停止",
+    "btn.import": "📥 导入账号",
+    "btn.validate": "🔍 复检 Cookie",
+    "btn.validateRequeue": "🔄 复检并回队失效号",
+    "btn.refresh": "刷新",
+    "btn.retryTransient": "🔁 重试超时与网络异常",
+    "btn.retrySelected": "🔁 重置所选",
+    "btn.runSelected": "▶ 仅运行所选",
+    "btn.deleteSelected": "🗑 删除所选",
+    "btn.clear": "清屏",
+    "btn.uploadYaml": "📄 上传 Clash YAML",
+    "btn.downloadMihomo": "⬇ 一键下载 Mihomo",
+    "btn.testAll": "⚡ 全部测速",
+    "btn.testEnabled": "⚡ 仅测已启用",
+    "btn.reloadProxy": "🔄 重载代理池",
+    "btn.expM2a": "⬇ 导出 muse2api 批量格式 (email | hatch_sess=...)",
+    "btn.expJson": "⬇ 导出完整 JSON (含 raw_cookies)",
+    "btn.expHeader": "⬇ 导出 Cookie Header (email----cookie)",
+    "btn.expFailed": "⬇ 导出异常/失败清单",
+    "btn.pushM2a": "🚀 推送全部成功账号至 muse2api",
+    "btn.save": "💾 保存设置",
+    "btn.cancel": "取消",
+    "btn.confirmImport": "确认导入",
+    "filter.all": "全部状态",
+    "search.placeholder": "搜索邮箱 / 原因 / 来源文件...",
+    "th.email": "邮箱账号",
+    "th.status": "状态",
+    "th.valid": "Cookie 有效性",
+    "th.node": "最近节点",
+    "th.reason": "详情 / 失败原因",
+    "th.source": "来源",
+    "th.actions": "操作",
+    "th.enabled": "启用",
+    "th.nodeName": "节点名称",
+    "th.proto": "协议",
+    "th.region": "地区",
+    "th.port": "本地端口",
+    "th.latency": "muse.ai 延迟",
+    "th.risk": "风控次数 / 冷却",
+    "th.used": "使用次数",
+    "status.pending": "待处理",
+    "status.running": "登录中",
+    "status.success": "成功",
+    "status.need_verify": "需验证",
+    "status.need_2fa": "需2FA/密码",
+    "status.invalid_or_banned": "失效/被封",
+    "status.mail_timeout": "接码超时",
+    "status.proxy_error": "代理异常",
+    "status.unknown_error": "未知异常",
+    "set.concurrency": "并发浏览器窗口数 (推荐 2~3，每窗口独立节点)",
+    "set.delayMin": "单账号最小随机间隔 (秒)",
+    "set.delayMax": "单账号最大随机间隔 (秒)",
+    "set.mailTimeout": "接码轮询超时 (秒)",
+    "set.browser": "浏览器内核通道",
+    "set.headless": "无头模式运行（关闭=有头显示窗口，风控更低）",
+    "set.proxyRetry": "代理异常自动换节点重试次数",
+    "set.nodeThreshold": "单节点连续风控冷却阈值 (次)",
+    "set.nodeCooldown": "单节点风控冷却时长 (秒)",
+    "set.globalThreshold": "全局跨节点连续风控熔断阈值 (次)",
+    "set.precheck": "登录前预检邮箱，发现 Meta 验证/封禁邮件直接跳过",
+    "set.excludeHk": "默认禁用香港 (HK) 节点",
+    "set.proxyMode": "代理模式",
+    "set.clashPath": "Clash/Mihomo 订阅 YAML 路径 (留空自动探测或使用已上传文件)",
+    "set.clashPathPh": "留空自动探测本机 Clash/FlClash 配置或使用已上传 YAML",
+    "set.fixedProxy": "固定本地代理地址 (fixed 模式)",
+    "set.basePort": "Mihomo 本地起始端口",
+    "set.customList": "自定义外部代理列表 (custom_list 模式，每行一个：ip:port / ip:port:user:pass / socks5://...)",
+    "modal.importTitle": "导入 Muse 账号",
+    "modal.importFiles": "方式 1：选择一个或多个 .txt 文件（支持 邮箱----接码URL 及可选第 3 列旧 Cookie JSON，自动去重）",
+    "modal.importText": "方式 2：直接粘贴文本（每行 邮箱----接码URL）",
+    "modal.importExisting": "如果文件第 3 列已包含旧 Cookie JSON，先直接导入以便批量复检有效性（不勾选则全部设为待重新登录）",
+    "msg.noWorkers": "当前无活跃 Worker。点击「开始处理待跑账号」启动并发任务。",
+    "msg.validating": "正在批量复检 Cookie...",
+    "msg.noAccounts": "暂无账号，请点击上方「导入账号」上传 TXT 文件。",
+    "msg.noProxies": "未加载到代理节点，请上传 Clash YAML 或检查设置后重载。",
+    "act.assist": "人工辅助",
+    "act.shot": "截图",
+    "act.test": "测速",
+    "valid.ok": "有效",
+    "valid.bad": "已失效",
+    "valid.none": "未复检",
+    "lat.untested": "未测",
+    "lat.fail": "不可达",
+  },
+  en: {
+    "tab.accounts": "Accounts & Run",
+    "tab.proxies": "Proxy Pool",
+    "tab.export": "Export & Push",
+    "tab.settings": "Risk & Settings",
+    "state.idle": "Idle",
+    "state.running": "Running",
+    "state.paused": "Paused",
+    "state.circuit_broken": "Circuit Broken",
+    "state.stopping": "Stopping...",
+    "proxy.loading": "Initializing proxies...",
+    "circuit.title": "⚡ Global risk circuit breaker triggered:",
+    "circuit.resume": "Reset & Resume",
+    "stat.total": "Total Accounts",
+    "stat.pending": "Pending",
+    "stat.success": "Harvested",
+    "stat.verify": "Verify / 2FA",
+    "stat.banned": "Invalid / Banned",
+    "stat.transient": "Timeout / Proxy Err",
+    "card.workers": "Batch Control & Concurrent Workers",
+    "card.logs": "Live Event Log",
+    "card.proxies": "Multi-Node Mihomo Sidecar Proxy Pool",
+    "card.exportLocal": "Local Multi-Format Export",
+    "card.pushM2a": "Push to muse2api Pool (Admin API)",
+    "card.settings": "Concurrency, Anti-Risk & Proxy Settings",
+    "btn.start": "▶ Start Pending Batch",
+    "btn.pause": "⏸ Pause",
+    "btn.resume": "▶ Resume",
+    "btn.stop": "⏹ Stop",
+    "btn.import": "📥 Import Accounts",
+    "btn.validate": "🔍 Validate Cookies",
+    "btn.validateRequeue": "🔄 Validate & Requeue Expired",
+    "btn.refresh": "Refresh",
+    "btn.retryTransient": "🔁 Retry Timeouts & Proxy Errors",
+    "btn.retrySelected": "🔁 Reset Selected",
+    "btn.runSelected": "▶ Run Selected",
+    "btn.deleteSelected": "🗑 Delete Selected",
+    "btn.clear": "Clear",
+    "btn.uploadYaml": "📄 Upload Clash YAML",
+    "btn.downloadMihomo": "⬇ Download Mihomo",
+    "btn.testAll": "⚡ Test All Nodes",
+    "btn.testEnabled": "⚡ Test Enabled",
+    "btn.reloadProxy": "🔄 Reload Sidecar",
+    "btn.expM2a": "⬇ Export muse2api Batch (email | hatch_sess=...)",
+    "btn.expJson": "⬇ Export Full JSON (with raw_cookies)",
+    "btn.expHeader": "⬇ Export Cookie Header (email----cookie)",
+    "btn.expFailed": "⬇ Export Failed Accounts List",
+    "btn.pushM2a": "🚀 Push All Harvested Accounts to muse2api",
+    "btn.save": "💾 Save Settings",
+    "btn.cancel": "Cancel",
+    "btn.confirmImport": "Import",
+    "filter.all": "All Statuses",
+    "search.placeholder": "Search email / reason / source file...",
+    "th.email": "Email",
+    "th.status": "Status",
+    "th.valid": "Cookie Validity",
+    "th.node": "Last Proxy Node",
+    "th.reason": "Details / Reason",
+    "th.source": "Source",
+    "th.actions": "Actions",
+    "th.enabled": "On",
+    "th.nodeName": "Node Name",
+    "th.proto": "Type",
+    "th.region": "Region",
+    "th.port": "Local Port",
+    "th.latency": "muse.ai Latency",
+    "th.risk": "Risk Hits / Cooldown",
+    "th.used": "Used",
+    "status.pending": "Pending",
+    "status.running": "Running",
+    "status.success": "Success",
+    "status.need_verify": "Need Verify",
+    "status.need_2fa": "Need 2FA / Pwd",
+    "status.invalid_or_banned": "Invalid / Banned",
+    "status.mail_timeout": "Mail Timeout",
+    "status.proxy_error": "Proxy Error",
+    "status.unknown_error": "Unknown Error",
+    "set.concurrency": "Concurrent Browser Windows (2-3 recommended, 1 node per worker)",
+    "set.delayMin": "Min Random Delay Between Accounts (sec)",
+    "set.delayMax": "Max Random Delay Between Accounts (sec)",
+    "set.mailTimeout": "Mail OTP Poll Timeout (sec)",
+    "set.browser": "Browser Channel",
+    "set.headless": "Run Headless (unchecked = headed window, lower bot detection)",
+    "set.proxyRetry": "Auto-retry Count on Proxy/Network Error",
+    "set.nodeThreshold": "Per-Node Consecutive Risk Cooldown Threshold",
+    "set.nodeCooldown": "Per-Node Cooldown Duration (sec)",
+    "set.globalThreshold": "Global Cross-Node Circuit Breaker Threshold",
+    "set.precheck": "Pre-check mailbox before login and skip Meta verify/suspension notices",
+    "set.excludeHk": "Disable Hong Kong (HK) nodes by default",
+    "set.proxyMode": "Proxy Mode",
+    "set.clashPath": "Clash/Mihomo YAML Path (leave blank to auto-detect or use uploaded YAML)",
+    "set.clashPathPh": "Leave blank to auto-detect local Clash/FlClash config or use uploaded YAML",
+    "set.fixedProxy": "Fixed Local Proxy URL (fixed mode)",
+    "set.basePort": "Mihomo Starting Local Port",
+    "set.customList": "Custom Proxy List (custom_list mode, one per line: ip:port / ip:port:user:pass / socks5://...)",
+    "modal.importTitle": "Import Muse Accounts",
+    "modal.importFiles": "Option 1: Select one or more .txt files (email----mail_url[----cookies_json], auto-deduplicated)",
+    "modal.importText": "Option 2: Paste lines directly (email----mail_url per line)",
+    "modal.importExisting": "Import existing Cookie JSON from column 3 (if present) for immediate validation instead of re-logging in",
+    "msg.noWorkers": "No active workers. Click 'Start Pending Batch' to begin.",
+    "msg.validating": "Validating stored cookies...",
+    "msg.noAccounts": "No accounts yet. Click 'Import Accounts' above to upload TXT files.",
+    "msg.noProxies": "No proxy nodes loaded. Upload a Clash YAML or adjust proxy settings.",
+    "act.assist": "Assist",
+    "act.shot": "Shot",
+    "act.test": "Test",
+    "valid.ok": "Valid",
+    "valid.bad": "Expired",
+    "valid.none": "Unchecked",
+    "lat.untested": "Untested",
+    "lat.fail": "Unreachable",
+  },
+};
+
+let currentLang = localStorage.getItem("muse_harvester_lang") || ((navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en");
+
+function t(key) {
+  return (I18N[currentLang] && I18N[currentLang][key]) || I18N.zh[key] || key;
+}
+
+function applyI18n() {
+  document.documentElement.lang = currentLang === "zh" ? "zh-CN" : "en";
+  document.getElementById("langToggle").textContent = currentLang === "zh" ? "EN" : "中文";
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    const k = el.getAttribute("data-i18n");
+    if (k) el.textContent = t(k);
+  });
+  document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+    const k = el.getAttribute("data-i18n-placeholder");
+    if (k) el.placeholder = t(k);
+  });
+  if (lastOrchestrator) renderOrchestrator(lastOrchestrator);
+  if (lastProxySummary) renderProxyBadge(lastProxySummary);
+  renderAccountsTable();
+}
+
+function toggleLang() {
+  currentLang = currentLang === "zh" ? "en" : "zh";
+  localStorage.setItem("muse_harvester_lang", currentLang);
+  applyI18n();
+}
+
+function esc(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function toast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  setTimeout(() => el.classList.remove("show"), 3200);
+}
+
+async function api(url, opts = {}) {
+  const res = await fetch(url, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.detail || `HTTP ${res.status}`);
+  }
+  return data;
+}
+
+// Tabs
+document.querySelectorAll(".nav-tab").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".nav-tab").forEach((b) => b.classList.remove("active"));
+    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+    btn.classList.add("active");
+    document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
+    if (btn.dataset.tab === "proxies") loadProxies();
+    if (btn.dataset.tab === "settings") fillSettingsForm(currentSettings);
+  });
+});
+
+function renderStats(stats) {
+  if (!stats || !stats.counts) return;
+  const c = stats.counts;
+  document.getElementById("statTotal").textContent = stats.total || 0;
+  document.getElementById("statPending").textContent = (c.pending || 0) + (c.running || 0);
+  document.getElementById("statSuccess").textContent = c.success || 0;
+  document.getElementById("statVerify").textContent = (c.need_verify || 0) + (c.need_2fa || 0);
+  document.getElementById("statBanned").textContent = c.invalid_or_banned || 0;
+  document.getElementById("statTransient").textContent =
+    (c.mail_timeout || 0) + (c.proxy_error || 0) + (c.unknown_error || 0);
+}
+
+function renderOrchestrator(orch) {
+  if (!orch) return;
+  lastOrchestrator = orch;
+  const badge = document.getElementById("runStateBadge");
+  const banner = document.getElementById("circuitBanner");
+  const clsMap = {
+    idle: "",
+    running: "running",
+    paused: "paused",
+    circuit_broken: "danger",
+    stopping: "paused",
+  };
+  let label = t(`state.${orch.state}`) || orch.state;
+  if (orch.state === "running") {
+    label = `${t("state.running")} (${orch.completed_in_batch}/${orch.total_in_batch})`;
+  }
+  badge.textContent = label;
+  badge.className = `badge-pill ${clsMap[orch.state] || ""}`;
+
+  const running = orch.state === "running";
+  const paused = orch.state === "paused" || orch.state === "circuit_broken";
+  document.getElementById("btnStart").style.display = orch.state === "idle" ? "" : "none";
+  document.getElementById("btnPause").style.display = running ? "" : "none";
+  document.getElementById("btnResume").style.display = paused ? "" : "none";
+  document.getElementById("btnStop").style.display = orch.state !== "idle" ? "" : "none";
+
+  if (orch.state === "circuit_broken") {
+    banner.style.display = "flex";
+    document.getElementById("circuitReason").textContent = orch.circuit_reason || "";
+  } else {
+    banner.style.display = "none";
+  }
+
+  const wc = document.getElementById("workersContainer");
+  if (!orch.workers || orch.workers.length === 0) {
+    wc.innerHTML = `<div class="muted">${esc(orch.validating ? t("msg.validating") : t("msg.noWorkers"))}</div>`;
+  } else {
+    wc.innerHTML = orch.workers
+      .map(
+        (w) => `
+      <div class="worker-card">
+        <div class="w-top">
+          <span>Worker #${w.worker_id}</span>
+          <span class="status-tag status-${w.status === "working" ? "running" : "pending"}">${esc(w.status)}</span>
+        </div>
+        <div class="w-meta">${esc(t("th.email"))}: ${esc(w.email || "-")}</div>
+        <div class="w-meta">${esc(t("th.node"))}: ${esc(w.proxy_node || "-")}</div>
+        <div class="w-meta" style="color:var(--text); margin-top:4px;">${esc(w.message || "")}</div>
+      </div>`
+      )
+      .join("");
+  }
+}
+
+function renderProxyBadge(summary) {
+  if (!summary) return;
+  lastProxySummary = summary;
+  const el = document.getElementById("proxyStateBadge");
+  if (summary.sidecar_error) {
+    el.textContent = `Proxy Error: ${summary.sidecar_error.slice(0, 28)}`;
+    el.className = "badge-pill danger";
+  } else if (summary.mode === "flclash_mihomo") {
+    el.textContent = `Mihomo Sidecar: ${summary.node_count} nodes`;
+    el.className = `badge-pill ${summary.sidecar_running ? "running" : "danger"}`;
+  } else {
+    el.textContent = `Proxy (${summary.mode}): ${summary.node_count}`;
+    el.className = "badge-pill running";
+  }
+}
+
+function appendLog(ev) {
+  const box = document.getElementById("logBox");
+  const div = document.createElement("div");
+  div.className = `log-line log-${ev.level || "info"}`;
+  const parts = [`[${ev.created_at || ""}]`];
+  if (ev.account_email) parts.push(`[${ev.account_email}]`);
+  if (ev.proxy_node) parts.push(`(${ev.proxy_node})`);
+  parts.push(ev.message || "");
+  div.textContent = parts.join(" ");
+  box.appendChild(div);
+  while (box.children.length > 250) box.removeChild(box.firstChild);
+  box.scrollTop = box.scrollHeight;
+}
+
+function clearLogView() {
+  document.getElementById("logBox").innerHTML = "";
+}
+
+async function loadOverview() {
+  const data = await api("/api/overview");
+  currentSettings = data.settings || {};
+  renderStats(data.stats);
+  renderOrchestrator(data.orchestrator);
+  renderProxyBadge(data.proxy_summary);
+  fillSettingsForm(currentSettings);
+  document.getElementById("pushUrl").value = currentSettings.muse2api_url || "";
+  document.getElementById("pushKey").value = currentSettings.muse2api_admin_key || "";
+  const box = document.getElementById("logBox");
+  box.innerHTML = "";
+  (data.events || []).forEach(appendLog);
+}
+
+async function loadAccounts() {
+  const status = document.getElementById("filterStatus").value;
+  const search = document.getElementById("searchInput").value.trim();
+  const data = await api(`/api/accounts?status=${encodeURIComponent(status)}&search=${encodeURIComponent(search)}&limit=1000`);
+  accountsCache = data.items || [];
+  renderStats(data.stats);
+  renderAccountsTable();
+}
+
+function debounceLoadAccounts() {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(loadAccounts, 250);
+}
+
+function renderAccountsTable() {
+  const tbody = document.getElementById("accountsTbody");
+  if (!accountsCache.length) {
+    tbody.innerHTML = `<tr><td colspan="9" class="muted" style="text-align:center; padding:24px;">${esc(t("msg.noAccounts"))}</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = accountsCache
+    .map((a) => {
+      const checked = selectedIds.has(a.id) ? "checked" : "";
+      let validTag = `<span class="muted">-</span>`;
+      if (a.has_cookies) {
+        if (a.cookie_valid === 1) validTag = `<span class="status-tag status-success">${esc(t("valid.ok"))}</span>`;
+        else if (a.cookie_valid === 0) validTag = `<span class="status-tag status-invalid_or_banned">${esc(t("valid.bad"))}</span>`;
+        else validTag = `<span class="status-tag status-pending">${esc(t("valid.none"))}</span>`;
+      }
+      const actions = [];
+      if (a.has_cookies) {
+        actions.push(`<button class="sm" onclick="viewCookie(${a.id})">Cookie</button>`);
+      }
+      if (a.screenshot_path) {
+        actions.push(`<button class="sm" onclick="viewScreenshot('${esc(a.screenshot_path)}','${esc(a.email)}')">${esc(t("act.shot"))}</button>`);
+      }
+      if (a.status !== "running") {
+        actions.push(`<button class="sm warn" onclick="startAssist(${a.id})">${esc(t("act.assist"))}</button>`);
+      }
+      return `
+        <tr>
+          <td><input type="checkbox" ${checked} onchange="toggleOne(${a.id}, this.checked)" /></td>
+          <td class="mono muted">${a.id}</td>
+          <td class="mono">${esc(a.email)}</td>
+          <td><span class="status-tag status-${esc(a.status)}">${esc(t(`status.${a.status}`) || a.status)}</span></td>
+          <td>${validTag}</td>
+          <td class="muted">${esc(a.last_proxy_node || "-")}</td>
+          <td class="truncate" title="${esc(a.reason || "")}">${esc(a.reason || "-")}</td>
+          <td class="muted">${esc(a.source_file || "-")}</td>
+          <td><div class="toolbar">${actions.join("")}</div></td>
+        </tr>`;
+    })
+    .join("");
+}
+
+function toggleOne(id, checked) {
+  if (checked) selectedIds.add(id);
+  else selectedIds.delete(id);
+}
+
+function toggleSelectAll(checked) {
+  selectedIds.clear();
+  if (checked) accountsCache.forEach((a) => selectedIds.add(a.id));
+  renderAccountsTable();
+}
+
+// Actions
+async function startBatch() {
+  try {
+    const res = await api("/api/batch/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ statuses: ["pending"] }),
+    });
+    renderOrchestrator(res);
+    toast(currentLang === "zh" ? "批量任务已启动" : "Batch started");
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+async function startSelected() {
+  const ids = Array.from(selectedIds);
+  if (!ids.length) return toast(currentLang === "zh" ? "请先勾选要运行的账号" : "Select accounts first");
+  try {
+    const res = await api("/api/batch/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ account_ids: ids }),
+    });
+    renderOrchestrator(res);
+    toast(currentLang === "zh" ? `已启动所选 ${ids.length} 个账号` : `Started ${ids.length} accounts`);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+async function pauseBatch() {
+  renderOrchestrator(await api("/api/batch/pause", { method: "POST" }));
+}
+async function resumeBatch() {
+  renderOrchestrator(await api("/api/batch/resume", { method: "POST" }));
+}
+async function stopBatch() {
+  renderOrchestrator(await api("/api/batch/stop", { method: "POST" }));
+}
+
+async function retryByStatus(statuses) {
+  const res = await api("/api/accounts/retry", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ statuses }),
+  });
+  toast(currentLang === "zh" ? `已重置 ${res.reset_count} 个账号` : `Reset ${res.reset_count} accounts`);
+  loadAccounts();
+}
+
+async function retrySelected() {
+  const ids = Array.from(selectedIds);
+  if (!ids.length) return toast(currentLang === "zh" ? "请先勾选账号" : "Select accounts first");
+  const res = await api("/api/accounts/retry", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ account_ids: ids }),
+  });
+  toast(currentLang === "zh" ? `已重置 ${res.reset_count} 个账号` : `Reset ${res.reset_count} accounts`);
+  loadAccounts();
+}
+
+async function deleteSelected() {
+  const ids = Array.from(selectedIds);
+  if (!ids.length) return toast(currentLang === "zh" ? "请先勾选账号" : "Select accounts first");
+  const msg = currentLang === "zh" ? `确定删除所选的 ${ids.length} 个账号吗？` : `Delete ${ids.length} selected accounts?`;
+  if (!confirm(msg)) return;
+  const res = await api("/api/accounts/delete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ account_ids: ids }),
+  });
+  selectedIds.clear();
+  toast(currentLang === "zh" ? `已删除 ${res.deleted} 个账号` : `Deleted ${res.deleted} accounts`);
+  loadAccounts();
+}
+
+async function startAssist(accountId) {
+  try {
+    await api(`/api/accounts/${accountId}/assist`, { method: "POST" });
+    toast(currentLang === "zh" ? "已打开有头浏览器，完成验证后将自动提取 Cookie" : "Headed browser opened. Cookies will be captured once logged in.");
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+async function validateAllCookies(requeueInvalid) {
+  toast(t("msg.validating"));
+  try {
+    const res = await api("/api/cookies/validate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ requeue_invalid: requeueInvalid }),
+    });
+    toast(currentLang === "zh" ? `复检完成：有效 ${res.valid}，失效 ${res.invalid}` : `Done: ${res.valid} valid, ${res.invalid} expired`);
+    loadAccounts();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+// Import modal
+function openImportModal() {
+  document.getElementById("importFiles").value = "";
+  document.getElementById("importText").value = "";
+  document.getElementById("importModal").classList.add("open");
+}
+
+function closeModal(id) {
+  document.getElementById(id).classList.remove("open");
+}
+
+async function submitImport() {
+  const files = document.getElementById("importFiles").files;
+  const text = document.getElementById("importText").value.trim();
+  const importExisting = document.getElementById("importExistingCookies").checked;
+
+  try {
+    let summary = [];
+    if (files.length > 0) {
+      const fd = new FormData();
+      for (const f of files) fd.append("files", f);
+      fd.append("import_existing_cookies", importExisting ? "true" : "false");
+      const r = await api("/api/accounts/upload", { method: "POST", body: fd });
+      summary.push(`+${r.inserted} (${r.duplicates} dup)`);
+    }
+    if (text) {
+      const r = await api("/api/accounts/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, source_name: "pasted.txt", import_existing_cookies: importExisting }),
+      });
+      summary.push(`+${r.inserted} (${r.duplicates} dup)`);
+    }
+    if (!summary.length) return toast(currentLang === "zh" ? "请选择文件或粘贴文本" : "Select files or paste text");
+    closeModal("importModal");
+    toast(`Imported: ${summary.join(", ")}`);
+    loadAccounts();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+// Previews
+async function viewCookie(id) {
+  const data = await api(`/api/accounts/${id}/cookie`);
+  document.getElementById("previewTitle").textContent = `Cookie — ${data.email}`;
+  document.getElementById("previewBody").innerHTML = `
+    <div class="field" style="margin-bottom:10px;">
+      <label>hatch_sess</label>
+      <textarea rows="3" readonly class="mono">${esc(data.hatch_sess)}</textarea>
+    </div>
+    <div class="field" style="margin-bottom:10px;">
+      <label>Cookie Header (muse2api)</label>
+      <textarea rows="4" readonly class="mono">${esc(data.cookie_header)}</textarea>
+    </div>
+    <div class="field">
+      <label>Full JSON</label>
+      <textarea rows="8" readonly class="mono">${esc(data.cookies_json)}</textarea>
+    </div>
+  `;
+  document.getElementById("previewModal").classList.add("open");
+}
+
+function viewScreenshot(filename, email) {
+  document.getElementById("previewTitle").textContent = `${t("act.shot")} — ${email}`;
+  document.getElementById("previewBody").innerHTML = `<img src="/api/screenshots/${encodeURIComponent(filename)}" alt="screenshot" />`;
+  document.getElementById("previewModal").classList.add("open");
+}
+
+// Proxies
+async function loadProxies() {
+  const data = await api("/api/proxies");
+  renderProxyBadge(data.summary);
+  const s = data.summary || {};
+  document.getElementById("proxyMeta").textContent =
+    `Mode: ${s.mode} | Profile: ${s.active_profile_path || "-"} | Mihomo: ${s.mihomo_binary_exists ? (s.sidecar_running ? "Running" : "Stopped") : "Missing"} ${s.sidecar_error ? "| " + s.sidecar_error : ""}`;
+
+  const tbody = document.getElementById("proxiesTbody");
+  const nodes = data.nodes || [];
+  if (!nodes.length) {
+    tbody.innerHTML = `<tr><td colspan="9" class="muted" style="text-align:center; padding:20px;">${esc(t("msg.noProxies"))}</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = nodes
+    .map((n) => {
+      let lat = `<span class="muted">${esc(t("lat.untested"))}</span>`;
+      if (n.latency_ms === -1) lat = `<span class="status-tag status-invalid_or_banned">${esc(t("lat.fail"))}</span>`;
+      else if (n.latency_ms > 0) lat = `<span class="status-tag status-success">${n.latency_ms} ms</span>`;
+      const riskTxt = n.cooldown_until ? `Cooldown -> ${n.cooldown_until} (${n.risk_hits})` : `${n.risk_hits || 0}`;
+      return `
+        <tr>
+          <td><input type="checkbox" ${n.enabled ? "checked" : ""} onchange="toggleProxy('${esc(n.name)}', this.checked)" /></td>
+          <td>${esc(n.name)}</td>
+          <td class="mono muted">${esc(n.node_type)}</td>
+          <td>${esc(n.region)}</td>
+          <td class="mono">${n.local_port ? "127.0.0.1:" + n.local_port : "-"}</td>
+          <td>${lat}</td>
+          <td class="muted">${esc(riskTxt)}</td>
+          <td>${n.total_used || 0}</td>
+          <td><button class="sm" onclick="testSingleProxy('${esc(n.name)}')">${esc(t("act.test"))}</button></td>
+        </tr>`;
+    })
+    .join("");
+}
+
+async function uploadClashYaml(input) {
+  if (!input.files || !input.files.length) return;
+  const fd = new FormData();
+  fd.append("file", input.files[0]);
+  try {
+    toast(currentLang === "zh" ? "正在上传并解析 Clash YAML..." : "Uploading Clash YAML...");
+    const r = await api("/api/proxies/upload-yaml", { method: "POST", body: fd });
+    toast(currentLang === "zh" ? `已解析 ${r.parsed_nodes} 个代理节点` : `Loaded ${r.parsed_nodes} proxy nodes`);
+    loadProxies();
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    input.value = "";
+  }
+}
+
+async function downloadMihomo() {
+  const btn = document.getElementById("btnDownloadMihomo");
+  btn.disabled = true;
+  try {
+    toast(currentLang === "zh" ? "正在从 GitHub 下载最新版 Mihomo..." : "Downloading latest Mihomo from GitHub...");
+    const r = await api("/api/proxies/download-mihomo", { method: "POST" });
+    toast(`Mihomo ${r.version} ready`);
+    loadProxies();
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function toggleProxy(name, enabled) {
+  await api(`/api/proxies/${encodeURIComponent(name)}/toggle`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled }),
+  });
+  toast(`${name}: ${enabled ? "ON" : "OFF"}`);
+}
+
+async function testSingleProxy(name) {
+  toast(`Testing ${name}...`);
+  const r = await api(`/api/proxies/${encodeURIComponent(name)}/test`, { method: "POST" });
+  toast(r.ok ? `${name}: ${r.latency_ms} ms` : `${name}: ${r.error || "failed"}`);
+  loadProxies();
+}
+
+async function testAllProxies(onlyEnabled) {
+  toast(currentLang === "zh" ? "正在并发测速，请稍候..." : "Testing proxy latency...");
+  const r = await api(`/api/proxies/test-all?only_enabled=${onlyEnabled}`, { method: "POST" });
+  const ok = (r.results || []).filter((x) => x.ok).length;
+  toast(`${ok}/${(r.results || []).length} OK`);
+  loadProxies();
+}
+
+async function reloadProxies() {
+  await api("/api/proxies/reload", { method: "POST" });
+  loadProxies();
+  toast(currentLang === "zh" ? "代理池已重载" : "Proxy pool reloaded");
+}
+
+// Export & Push
+function downloadExport(fmt) {
+  window.open(`/api/export/${encodeURIComponent(fmt)}`, "_blank");
+}
+
+async function pushToMuse2Api() {
+  const gateway_url = document.getElementById("pushUrl").value.trim();
+  const admin_key = document.getElementById("pushKey").value.trim();
+  const pre = document.getElementById("pushResult");
+  try {
+    const res = await api("/api/export/push-muse2api", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ gateway_url, admin_key }),
+    });
+    pre.style.display = "block";
+    pre.textContent = JSON.stringify(res, null, 2);
+    toast(`Pushed: ${res.succeeded}/${res.total}`);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+// Settings
+const SETTING_KEYS = [
+  "concurrency",
+  "delay_min_sec",
+  "delay_max_sec",
+  "headless",
+  "browser_channel",
+  "mail_poll_timeout_sec",
+  "proxy_retry_max",
+  "node_risk_threshold",
+  "node_cooldown_sec",
+  "global_risk_threshold",
+  "skip_suspended_mail_precheck",
+  "exclude_hk_nodes",
+  "proxy_mode",
+  "flclash_profile_path",
+  "fixed_proxy_url",
+  "mihomo_base_port",
+  "custom_proxies_text",
+  "muse2api_url",
+  "muse2api_admin_key",
+];
+
+function fillSettingsForm(s) {
+  SETTING_KEYS.forEach((k) => {
+    const el = document.getElementById(`set_${k}`);
+    if (!el) return;
+    if (el.type === "checkbox") el.checked = Boolean(s[k]);
+    else el.value = s[k] ?? "";
+  });
+}
+
+async function saveSettings() {
+  const patch = {};
+  SETTING_KEYS.forEach((k) => {
+    const el = document.getElementById(`set_${k}`);
+    if (!el) return;
+    if (el.type === "checkbox") patch[k] = el.checked;
+    else if (el.type === "number") patch[k] = Number(el.value);
+    else patch[k] = el.value;
+  });
+  try {
+    currentSettings = await api("/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ settings: patch }),
+    });
+    document.getElementById("pushUrl").value = currentSettings.muse2api_url || "";
+    document.getElementById("pushKey").value = currentSettings.muse2api_admin_key || "";
+    toast(currentLang === "zh" ? "设置已保存" : "Settings saved");
+    loadProxies();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+// SSE Live stream
+function connectSSE() {
+  const es = new EventSource("/api/events/stream");
+  es.onmessage = (e) => {
+    try {
+      const msg = JSON.parse(e.data);
+      if (msg.type === "hello" || msg.type === "status") renderOrchestrator(msg.data);
+      else if (msg.type === "stats") renderStats(msg.data);
+      else if (msg.type === "log") appendLog(msg.data);
+      else if (msg.type === "account_updated") loadAccounts();
+    } catch (_) {}
+  };
+  es.onerror = () => {
+    es.close();
+    setTimeout(connectSSE, 3000);
+  };
+}
+
+// Boot
+(async function init() {
+  applyI18n();
+  await loadOverview();
+  await loadAccounts();
+  connectSSE();
+})();

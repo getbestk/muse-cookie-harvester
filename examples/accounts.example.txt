@@ -1,0 +1,7 @@
+# Sample Muse Harvester account import file
+# Format: email----mail_api_url[----optional_existing_cookies_json]
+# Blank lines and non-account comments/notes are automatically ignored.
+
+alice@example.com----https://mail.example.com/api/mail/demo-uuid-0001
+bob@example.org----https://mail.example.com/api/mail/demo-uuid-0002
+charlie@example.net----https://mail.example.com/api/mail/demo-uuid-0003----[{"name":"hatch_sess","value":"demo_session_token","domain":".muse.ai","path":"/"}]

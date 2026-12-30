@@ -47,8 +47,29 @@ def test_exporters():
         {
             "email": "b@example.com",
             "mail_url": "http://mail/2",
+            "password": "",
             "status": "need_verify",
             "reason": "captcha required",
+            "hatch_sess": "",
+            "cookie_header": "",
+            "cookies_json": "",
+        },
+        {
+            "email": "c@example.com",
+            "mail_url": "",
+            "password": "PassWord#123",
+            "status": "wrong_password",
+            "reason": "Incorrect password",
+            "hatch_sess": "",
+            "cookie_header": "",
+            "cookies_json": "",
+        },
+        {
+            "email": "d@example.com",
+            "mail_url": "http://mail/4",
+            "password": "Hybrid#456",
+            "status": "mail_timeout",
+            "reason": "timeout",
             "hatch_sess": "",
             "cookie_header": "",
             "cookies_json": "",
@@ -63,6 +84,8 @@ def test_exporters():
 
     failed = export_failed_txt(accounts)
     assert "b@example.com----http://mail/2----need_verify----captcha required" in failed
+    assert "c@example.com----PassWord#123----wrong_password----Incorrect password" in failed
+    assert "d@example.com----Hybrid#456----http://mail/4----mail_timeout----timeout" in failed
     assert "a@example.com" not in failed
 
     js = export_full_json(accounts)

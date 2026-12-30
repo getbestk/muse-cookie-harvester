@@ -3,8 +3,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import html
+import json
 import re
 from dataclasses import dataclass
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 import httpx
 
@@ -16,11 +18,21 @@ TIME_RE = re.compile(
 )
 MAIL_BODY_START_RE = re.compile(r'<div[^>]*class="mail-content"[^>]*>', re.S | re.I)
 
-# High-precision patterns for Meta / Muse login verification codes
+API_BASE_RE = re.compile(r"""(?:const|let|var)\s+API_BASE\s*=\s*["']([^"']*)["']""")
+SPA_PATH_TOKEN_RE = re.compile(r"^/(?:a|api/v1/code)/(.+)$", re.I)
+CODE_VALUE_RE = re.compile(r"^\d{6,8}$")
+
+# High-precision patterns for Meta / Muse login verification codes (6-8 digits)
 CODE_PATTERNS = (
-    re.compile(r"(?:use\s+code|login\s+code|verification\s+code|security\s+code|confirm(?:ation)?\s+code|验证码)[^\d]{0,20}(\d{6})\b", re.I),
-    re.compile(r"\b(\d{6})\s+(?:to\s+log\s+in|is\s+your\s+(?:meta|muse|login|verification)\s+code)", re.I),
-    re.compile(r"(?:code|代码)\s*[:：]?\s*(\d{6})\b", re.I),
+    re.compile(
+        r"(?:use\s+code|login\s+code|verification\s+code|security\s+code|confirm(?:ation)?\s+code|recovery\s+code|验证码)[^\d]{0,20}(\d{6,8})\b",
+        re.I,
+    ),
+    re.compile(
+        r"\b(\d{6,8})\s+(?:to\s+log\s+in|is\s+your\s+(?:meta|muse|login|verification)\s+code)",
+        re.I,
+    ),
+    re.compile(r"(?:code|代码)\s*[:：]?\s*(\d{6,8})\b", re.I),
 )
 
 SUSPENDED_HINTS = (
@@ -43,6 +55,8 @@ class MailSnapshot:
     fingerprint: str = ""
     is_suspended_notice: bool = False
     is_empty: bool = False
+    is_invalid_mailbox: bool = False
+    invalid_reason: str = ""
 
 
 def _strip_html(raw: str) -> str:
@@ -60,43 +74,113 @@ def extract_code_from_text(subject: str, body_text: str) -> str | None:
             m = pat.search(text)
             if m:
                 return m.group(1)
-    # Fallback: standalone 6-digit code in subject or short body
-    m = re.search(r"\b(\d{6})\b", subject or "")
+    # Fallback: standalone 6-8 digit code in subject
+    m = re.search(r"\b(\d{6,8})\b", subject or "")
     if m:
         return m.group(1)
     return None
 
 
+def resolve_spa_code_endpoint(mail_url: str, html_body: str) -> str | None:
+    """Detect SPA mailbox viewer HTML referencing `/api/v1/code/` and return its JSON API URL."""
+    if not html_body or "/api/v1/code/" not in html_body:
+        return None
+
+    parts = urlsplit(mail_url)
+    if not parts.scheme or not parts.netloc:
+        return None
+
+    qs = parse_qs(parts.query)
+    token = ""
+    for key in ("id", "token", "u", "email"):
+        vals = qs.get(key)
+        if vals and vals[0].strip():
+            token = vals[0].strip()
+            break
+
+    if not token:
+        m = SPA_PATH_TOKEN_RE.match(parts.path or "")
+        if m and not m.group(1).lower().endswith(".html"):
+            token = unquote(m.group(1)).strip()
+
+    if not token and parts.fragment:
+        token = unquote(parts.fragment).strip()
+
+    if not token:
+        return None
+
+    api_base = ""
+    base_m = API_BASE_RE.search(html_body)
+    if base_m:
+        api_base = base_m.group(1).strip().rstrip("/")
+
+    if api_base.startswith(("http://", "https://")):
+        origin = api_base
+    else:
+        origin = f"{parts.scheme}://{parts.netloc}{api_base}"
+
+    return f"{origin}/api/v1/code/{quote(token, safe='')}?format=json"
+
+
 def parse_mail_response(content_type: str, body: str) -> MailSnapshot:
-    """Parse XMmail HTML or JSON/plain-text mail API response into a MailSnapshot."""
+    """Parse XMmail HTML, SPA JSON, or generic JSON/plain-text mail API response into a MailSnapshot."""
     if not body or not body.strip():
         return MailSnapshot(is_empty=True, fingerprint="empty")
 
     ct = (content_type or "").lower()
     if "application/json" in ct or body.lstrip().startswith("{"):
         try:
-            import json
-
             data = json.loads(body)
             if isinstance(data, dict):
-                # Support common JSON mail API shapes
-                msg = data
+                # Support common JSON mail API shapes (including `{status_code: 0, data: {...}}`)
+                msg: dict = data
                 for list_key in ("messages", "mails", "data", "items"):
                     val = data.get(list_key)
                     if isinstance(val, list) and val:
-                        msg = val[0]
-                        break
-                    if isinstance(val, dict):
+                        if isinstance(val[0], dict):
+                            msg = val[0]
+                            break
+                    elif isinstance(val, dict):
                         msg = val
                         break
+
+                api_status = str(msg.get("status") or "").strip().lower()
+                if api_status == "invalid":
+                    reason_code = str(msg.get("reason") or "").strip()
+                    reason_msg = str(msg.get("message") or "").strip()
+                    if reason_code == "mailbox_alias_deleted":
+                        detail = reason_msg or "该邮箱子别名已被停收新邮件 (mailbox_alias_deleted)"
+                    else:
+                        detail = reason_msg or reason_code or "接码链接不可用"
+                    return MailSnapshot(
+                        is_empty=True,
+                        is_invalid_mailbox=True,
+                        invalid_reason=detail,
+                        fingerprint=f"invalid:{reason_code or detail[:40]}",
+                    )
+
+                if api_status in ("waiting", "pending", "empty", "error"):
+                    return MailSnapshot(
+                        is_empty=True,
+                        fingerprint=f"status:{api_status}",
+                    )
+
                 subject = str(msg.get("subject") or msg.get("title") or "")
                 sender = str(msg.get("from") or msg.get("sender") or "")
-                ts = str(msg.get("date") or msg.get("time") or msg.get("created_at") or msg.get("received_at") or "")
-                raw_content = str(msg.get("text") or msg.get("body") or msg.get("html") or msg.get("content") or "")
+                ts = str(
+                    msg.get("sent_at")
+                    or msg.get("received_at")
+                    or msg.get("date")
+                    or msg.get("time")
+                    or msg.get("created_at")
+                    or ""
+                )
+                raw_content = str(
+                    msg.get("text") or msg.get("body") or msg.get("html") or msg.get("content") or ""
+                )
                 body_text = _strip_html(raw_content) if "<" in raw_content else raw_content.strip()
-                code = str(msg.get("code") or "") or extract_code_from_text(subject, body_text)
-                if code and not re.fullmatch(r"\d{6}", code):
-                    code = extract_code_from_text(subject, body_text)
+                raw_code = str(msg.get("code") or "").strip()
+                code = raw_code if CODE_VALUE_RE.fullmatch(raw_code) else extract_code_from_text(subject, body_text)
                 fp = hashlib.sha256(f"{ts}|{subject}|{code}|{body_text[:200]}".encode()).hexdigest()[:16]
                 combined = f"{subject} {body_text}".lower()
                 return MailSnapshot(
@@ -107,7 +191,7 @@ def parse_mail_response(content_type: str, body: str) -> MailSnapshot:
                     code=code,
                     fingerprint=fp,
                     is_suspended_notice=any(h in combined for h in SUSPENDED_HINTS),
-                    is_empty=not (subject or body_text),
+                    is_empty=not (subject or body_text or code),
                 )
         except Exception:
             pass
@@ -152,13 +236,41 @@ class MailClient:
 
     def __init__(self, timeout_sec: float = 15.0) -> None:
         self.timeout_sec = timeout_sec
+        self._resolved_endpoints: dict[str, str] = {}
 
     async def fetch_snapshot(self, mail_url: str) -> MailSnapshot:
         # Mail API endpoints are queried directly without routing through browser proxies for reliability.
+        cached_api = self._resolved_endpoints.get(mail_url)
         async with httpx.AsyncClient(timeout=self.timeout_sec, follow_redirects=True, trust_env=False) as client:
+            if cached_api:
+                resp = await client.get(
+                    cached_api,
+                    headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"},
+                )
+                if resp.status_code < 500 or "application/json" in resp.headers.get("content-type", "").lower():
+                    return parse_mail_response(resp.headers.get("content-type", ""), resp.text)
+                resp.raise_for_status()
+
             resp = await client.get(mail_url, headers={"User-Agent": "Mozilla/5.0"})
             resp.raise_for_status()
-            return parse_mail_response(resp.headers.get("content-type", ""), resp.text)
+            ct = resp.headers.get("content-type", "")
+            text = resp.text
+
+            # Auto-detect SPA mailbox pages (e.g. `/a/<token>`) that fetch JSON from `/api/v1/code/<token>?format=json`
+            if "application/json" not in ct.lower() and not text.lstrip().startswith("{"):
+                spa_api = resolve_spa_code_endpoint(str(resp.url), text) or resolve_spa_code_endpoint(mail_url, text)
+                if spa_api:
+                    self._resolved_endpoints[mail_url] = spa_api
+                    api_resp = await client.get(
+                        spa_api,
+                        headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"},
+                    )
+                    api_ct = api_resp.headers.get("content-type", "")
+                    if api_resp.status_code < 500 or "application/json" in api_ct.lower():
+                        return parse_mail_response(api_ct, api_resp.text)
+                    api_resp.raise_for_status()
+
+            return parse_mail_response(ct, text)
 
     async def wait_for_new_code(
         self,
@@ -167,8 +279,9 @@ class MailClient:
         timeout_sec: int = 75,
         interval_sec: int = 3,
         cancel_event: asyncio.Event | None = None,
+        exclude_codes: set[str] | None = None,
     ) -> tuple[str | None, MailSnapshot | None]:
-        """Poll until a fresh verification code arrives that differs from `baseline`."""
+        """Poll until a fresh verification code arrives that differs from `baseline` and `exclude_codes`."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout_sec
         last_snap: MailSnapshot | None = baseline
@@ -183,7 +296,13 @@ class MailClient:
             except Exception:
                 continue
 
+            if snap.is_invalid_mailbox:
+                return None, snap
+
             if not snap.code:
+                continue
+
+            if exclude_codes and snap.code in exclude_codes:
                 continue
 
             if baseline is None or baseline.is_empty:

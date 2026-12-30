@@ -112,6 +112,18 @@ async def stream_events() -> StreamingResponse:
 # ---------- Accounts ----------
 
 
+def _credential_type(acc: dict[str, Any]) -> str:
+    has_pwd = bool(str(acc.get("password") or "").strip())
+    has_mail = bool(str(acc.get("mail_url") or "").strip())
+    if has_pwd and has_mail:
+        return "hybrid"
+    if has_pwd:
+        return "password"
+    if has_mail:
+        return "mail"
+    return "none"
+
+
 @app.get("/api/accounts")
 async def list_accounts(
     status: str = Query("all"),
@@ -120,16 +132,46 @@ async def list_accounts(
     offset: int = Query(0, ge=0),
 ) -> dict[str, Any]:
     rows = await db.list_accounts(status=status, search=search.strip() or None, limit=limit, offset=offset)
-    # Trim huge raw cookies_json in list payload for crisp UI rendering
+    # Strip raw cookies and plaintext passwords from list payload for performance & privacy
     slim: list[dict[str, Any]] = []
     for r in rows:
         item = dict(r)
         item["has_cookies"] = bool(item.get("hatch_sess"))
         item["hatch_sess_preview"] = (item["hatch_sess"][:24] + "...") if item.get("hatch_sess") else ""
+        item["has_password"] = bool(str(item.get("password") or "").strip())
+        item["has_mail_url"] = bool(str(item.get("mail_url") or "").strip())
+        item["credential_type"] = _credential_type(item)
+        item.pop("password", None)
         item.pop("cookies_json", None)
         item.pop("cookie_header", None)
         slim.append(item)
     return {"items": slim, "stats": await db.get_stats()}
+
+
+@app.get("/api/accounts/{account_id}/detail")
+async def get_account_detail(account_id: int) -> dict[str, Any]:
+    acc = await db.get_account(account_id)
+    if not acc:
+        raise HTTPException(status_code=404, detail="账号不存在")
+    return {
+        "id": acc["id"],
+        "email": acc["email"],
+        "status": acc["status"],
+        "reason": acc["reason"],
+        "source_file": acc["source_file"],
+        "mail_url": acc["mail_url"],
+        "password": acc.get("password", ""),
+        "has_password": bool(str(acc.get("password") or "").strip()),
+        "has_mail_url": bool(str(acc.get("mail_url") or "").strip()),
+        "credential_type": _credential_type(acc),
+        "cookie_valid": acc["cookie_valid"],
+        "hatch_sess": acc["hatch_sess"],
+        "cookie_header": acc["cookie_header"],
+        "cookies_json": acc["cookies_json"],
+        "last_proxy_node": acc["last_proxy_node"],
+        "screenshot_path": acc["screenshot_path"],
+        "updated_at": acc["updated_at"],
+    }
 
 
 @app.get("/api/accounts/{account_id}/cookie")
@@ -153,7 +195,7 @@ async def import_text(req: ImportRequest) -> dict[str, Any]:
     parsed, skipped = parse_accounts_text(req.text, source_file=req.source_name)
     res = await db.import_accounts(parsed, import_existing_cookies=req.import_existing_cookies)
     await db.add_event(
-        f"导入 {req.source_name}: 新增 {res['inserted']}，重复 {res['duplicates']}，忽略无效行 {skipped}",
+        f"导入 {req.source_name}: 新增 {res['inserted']}，更新凭证 {res['updated']}，重复 {res['duplicates']}，忽略无效行 {skipped}",
         level="info",
     )
     event_bus.publish("stats", await db.get_stats())
@@ -166,6 +208,7 @@ async def upload_files(
     import_existing_cookies: bool = Form(False),
 ) -> dict[str, Any]:
     total_inserted = 0
+    total_updated = 0
     total_dups = 0
     total_skipped = 0
     file_results: list[dict[str, Any]] = []
@@ -177,17 +220,19 @@ async def upload_files(
         parsed, skipped = parse_accounts_text(text, source_file=fname)
         res = await db.import_accounts(parsed, import_existing_cookies=import_existing_cookies)
         total_inserted += res["inserted"]
+        total_updated += res["updated"]
         total_dups += res["duplicates"]
         total_skipped += skipped
         file_results.append({"file": fname, "parsed": len(parsed), **res, "skipped_lines": skipped})
 
     await db.add_event(
-        f"批量上传 {len(files)} 个文件: 新增 {total_inserted}，重复 {total_dups}，忽略无效行 {total_skipped}",
+        f"批量上传 {len(files)} 个文件: 新增 {total_inserted}，更新凭证 {total_updated}，重复 {total_dups}，忽略无效行 {total_skipped}",
         level="info",
     )
     event_bus.publish("stats", await db.get_stats())
     return {
         "inserted": total_inserted,
+        "updated": total_updated,
         "duplicates": total_dups,
         "skipped_lines": total_skipped,
         "files": file_results,

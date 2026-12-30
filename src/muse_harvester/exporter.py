@@ -103,13 +103,27 @@ def export_full_json(accounts: list[dict[str, Any]]) -> str:
 
 
 def export_failed_txt(accounts: list[dict[str, Any]]) -> str:
-    """Export non-success accounts as `email----mail_url----status----reason`."""
+    """Export non-success accounts using dynamic credential columns compatible with re-import.
+
+    - Mail-only: `email----mail_url----status----reason`
+    - Password-only: `email----password----status----reason`
+    - Hybrid: `email----password----mail_url----status----reason`
+    """
     lines: list[str] = []
     for acc in accounts:
         if acc.get("status") == AccountStatus.SUCCESS.value:
             continue
         reason = (acc.get("reason") or "").replace("\r", " ").replace("\n", " ").strip()
-        lines.append(f"{acc['email']}----{acc['mail_url']}----{acc['status']}----{reason}")
+        parts: list[str] = [str(acc["email"])]
+        pwd = str(acc.get("password") or "").strip()
+        mail_url = str(acc.get("mail_url") or "").strip()
+        if pwd:
+            parts.append(pwd)
+        if mail_url:
+            parts.append(mail_url)
+        parts.append(str(acc["status"]))
+        parts.append(reason)
+        lines.append("----".join(parts))
     return "\n".join(lines) + ("\n" if lines else "")
 
 

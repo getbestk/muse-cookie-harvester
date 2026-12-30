@@ -60,6 +60,10 @@
         <div class="stat-value danger" id="statBanned">0</div>
       </div>
       <div class="stat-card">
+        <div class="stat-label" data-i18n="stat.wrongPwd">密码错误</div>
+        <div class="stat-value danger" id="statWrongPwd">0</div>
+      </div>
+      <div class="stat-card">
         <div class="stat-label" data-i18n="stat.transient">超时 / 代理异常</div>
         <div class="stat-value" id="statTransient">0</div>
       </div>
@@ -92,7 +96,8 @@
               <option value="running" data-i18n="status.running">登录中 (running)</option>
               <option value="success" data-i18n="status.success">成功 (success)</option>
               <option value="need_verify" data-i18n="status.need_verify">需验证 (need_verify)</option>
-              <option value="need_2fa" data-i18n="status.need_2fa">需2FA/密码 (need_2fa)</option>
+              <option value="need_2fa" data-i18n="status.need_2fa">需2FA (need_2fa)</option>
+              <option value="wrong_password" data-i18n="status.wrong_password">密码错误 (wrong_password)</option>
               <option value="invalid_or_banned" data-i18n="status.invalid_or_banned">失效/被封 (invalid_or_banned)</option>
               <option value="mail_timeout" data-i18n="status.mail_timeout">接码超时 (mail_timeout)</option>
               <option value="proxy_error" data-i18n="status.proxy_error">代理异常 (proxy_error)</option>
@@ -116,6 +121,7 @@
                 <th style="width:32px;"><input type="checkbox" id="chkAll" onchange="toggleSelectAll(this.checked)" /></th>
                 <th>ID</th>
                 <th data-i18n="th.email">邮箱账号</th>
+                <th data-i18n="th.credential">凭证</th>
                 <th data-i18n="th.status">状态</th>
                 <th data-i18n="th.valid">Cookie 有效性</th>
                 <th data-i18n="th.node">最近节点</th>
@@ -267,6 +273,13 @@
             <input type="checkbox" id="set_skip_suspended_mail_precheck" />
             <label for="set_skip_suspended_mail_precheck" style="margin:0; cursor:pointer;" data-i18n="set.precheck">登录前预检邮箱，发现 Meta 验证/封禁邮件直接跳过</label>
           </div>
+          <div class="field">
+            <label data-i18n="set.hybridPref">混合凭证优先登录方式 (同时含密码 + 接码链接时)</label>
+            <select id="set_hybrid_login_preference">
+              <option value="password_first" data-i18n="set.hybridPrefPwd">优先密码直登（二次校验自动接码）</option>
+              <option value="mail_first" data-i18n="set.hybridPrefMail">优先邮箱接码（无码入口时回退密码）</option>
+            </select>
+          </div>
           <div class="field-check">
             <input type="checkbox" id="set_exclude_hk_nodes" />
             <label for="set_exclude_hk_nodes" style="margin:0; cursor:pointer;" data-i18n="set.excludeHk">默认禁用香港 (HK) 节点</label>
@@ -316,12 +329,12 @@
         <button class="sm" onclick="closeModal('importModal')">✕</button>
       </div>
       <div class="field" style="margin-bottom:12px;">
-        <label data-i18n="modal.importFiles">方式 1：选择一个或多个 .txt 文件（支持 邮箱----接码URL 及可选第 3 列旧 Cookie JSON，自动去重）</label>
+        <label data-i18n="modal.importFiles">方式 1：选择一个或多个 .txt 文件（支持 接码URL / 密码 / 密码+接码URL 及带「账号：/密码：」前缀格式，同邮箱自动合并补全）</label>
         <input type="file" id="importFiles" multiple accept=".txt,.csv,.log" />
       </div>
       <div class="field" style="margin-bottom:12px;">
-        <label data-i18n="modal.importText">方式 2：直接粘贴文本（每行 邮箱----接码URL）</label>
-        <textarea id="importText" rows="6" placeholder="user1@example.com----https://mail.example.com/api/mail/demo-uuid-0001"></textarea>
+        <label data-i18n="modal.importText">方式 2：直接粘贴文本（支持 邮箱----接码URL / 邮箱----密码 / 邮箱----密码----接码URL / 邮箱:密码）</label>
+        <textarea id="importText" rows="6" placeholder="user1@example.com----https://mail.example.com/a/user1@example.com&#10;user2@example.com----MyPass#1234!&#10;账号：user3@example.com----密码：MyPass#1234!----备用验证码网址：https://mail.example.com/a/user3@example.com"></textarea>
       </div>
       <div style="margin-bottom:14px; display:flex; align-items:center; gap:8px;">
         <input type="checkbox" id="importExistingCookies" />

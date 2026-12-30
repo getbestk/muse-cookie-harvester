@@ -46,16 +46,64 @@ VERIFY_TEXT_HINTS = (
     "human verification",
 )
 
-TWO_FA_TEXT_HINTS = (
-    "two-factor authentication",
+ADD_CARD_HINTS = (
+    "add card",
+    "add a card",
+    "add payment method",
+    "credit or debit card",
+    "enter your card",
+    "verify your card",
+)
+
+WRONG_PASSWORD_HINTS = (
+    "incorrect password",
+    "wrong password",
+    "password is incorrect",
+    "password you entered is incorrect",
+    "password you've entered is incorrect",
+    "password you’ve entered is incorrect",
+    "invalid password",
+    "password doesn't match",
+    "password does not match",
+    "the password that you've entered is incorrect",
+    "check your password",
+    "密码错误",
+    "密码不正确",
+)
+
+NON_EMAIL_2FA_HINTS = (
     "authenticator app",
     "authentication app",
     "login approvals",
     "enter the code from your phone",
     "text message (sms)",
     "sent a code to your phone",
-    "whatsapp",
+    "code on whatsapp",
+    "sent a code to your whatsapp",
+    "via whatsapp",
+    "whatsapp message",
+    "check your whatsapp",
+    "send code via whatsapp",
     "use a recovery code",
+)
+
+TWO_FA_TEXT_HINTS = (
+    "two-factor authentication",
+    *NON_EMAIL_2FA_HINTS,
+)
+
+OTP_INVALID_HINTS = (
+    "code is incorrect",
+    "incorrect or has expired",
+    "code has expired",
+    "invalid code",
+    "code doesn't match",
+    "code does not match",
+    "wrong code",
+    "enter a valid code",
+    "验证码错误",
+    "验证码已过期",
+    "验证码无效",
 )
 
 BANNED_OR_INVALID_HINTS = (
@@ -97,6 +145,76 @@ PROXY_ERROR_HINTS = (
     "timeout",
 )
 
+PASSWORD_SWITCH_SELECTORS = (
+    'button:has-text("Enter password instead")',
+    'a:has-text("Enter password instead")',
+    '[role="button"]:has-text("Enter password instead")',
+    'button:has-text("Use password")',
+    'a:has-text("Use password")',
+    'button:has-text("Log in with password")',
+    'a:has-text("Log in with password")',
+    'button:has-text("Sign in with password")',
+    'a:has-text("Sign in with password")',
+    'button:has-text("Continue with password")',
+    'button:has-text("改用密码")',
+    'button:has-text("密码登录")',
+)
+
+OTP_SWITCH_SELECTORS = (
+    'button:has-text("Try another way")',
+    'a:has-text("Try another way")',
+    'button:has-text("Email code")',
+    'button:has-text("Send code")',
+    'button:has-text("Log in with code")',
+    'a:has-text("Log in with code")',
+    'button:has-text("Enter code instead")',
+    'a:has-text("Enter code instead")',
+    'button:has-text("Use a code")',
+)
+
+TWO_FA_TRY_ANOTHER_SELECTORS = (
+    'button:has-text("Try another way")',
+    'a:has-text("Try another way")',
+    '[role="button"]:has-text("Try another way")',
+    'button:has-text("Choose another way")',
+    'a:has-text("Choose another way")',
+    'button:has-text("More ways")',
+    'button:has-text("Other ways")',
+    'button:has-text("Use another method")',
+    'button:has-text("尝试其他方式")',
+)
+
+TWO_FA_EMAIL_OPTION_SELECTORS = (
+    'button:has-text("Send code to email")',
+    'button:has-text("Email code")',
+    'button:has-text("Use email")',
+    'a:has-text("Use email")',
+    'label:has-text("Email")',
+    '[role="radio"]:has-text("Email")',
+    '[role="option"]:has-text("Email")',
+    'button:has-text("Email")',
+    '[role="button"]:has-text("Email")',
+    'label:has-text("@")',
+    '[role="radio"]:has-text("@")',
+    '[role="button"]:has-text("@")',
+    'button:has-text("邮箱")',
+    'label:has-text("邮箱")',
+)
+
+RESEND_CODE_SELECTORS = (
+    'button:has-text("Resend code")',
+    'a:has-text("Resend code")',
+    '[role="button"]:has-text("Resend code")',
+    'button:has-text("Send new code")',
+    'a:has-text("Send new code")',
+    'button:has-text("Get a new code")',
+    'a:has-text("Get a new code")',
+    'button:has-text("Resend")',
+    'a:has-text("Resend")',
+    'button:has-text("重新发送")',
+    'a:has-text("重新发送")',
+)
+
 LogCallback = Callable[[str, str], Awaitable[None]]
 
 
@@ -112,6 +230,35 @@ class LoginResult:
 
 async def _noop_log(level: str, msg: str) -> None:
     return None
+
+
+def choose_auth_action(
+    state: str,
+    has_password: bool,
+    has_mail_url: bool,
+    hybrid_preference: str = "password_first",
+) -> str:
+    """Decide how to proceed on `otp_prompt` or `password_prompt` given available credentials and preference.
+
+    Returns one of: `use_password`, `switch_to_password`, `use_otp`, `switch_to_otp`, `unsupported`.
+    """
+    pref = "mail_first" if hybrid_preference == "mail_first" else "password_first"
+
+    if state == "password_prompt":
+        if has_password and (not has_mail_url or pref == "password_first"):
+            return "use_password"
+        if has_mail_url:
+            return "switch_to_otp"
+        return "unsupported"
+
+    if state == "otp_prompt":
+        if has_password and (not has_mail_url or pref == "password_first"):
+            return "switch_to_password"
+        if has_mail_url:
+            return "use_otp"
+        return "unsupported"
+
+    return "unsupported"
 
 
 async def _save_screenshot(page: Page, account_id: int, tag: str) -> str:
@@ -180,45 +327,63 @@ def _has_hatch_sess(cookies: list[dict[str, Any]]) -> bool:
     return any(c.get("name") == "hatch_sess" and c.get("value") for c in cookies)
 
 
-async def _detect_page_state(page: Page) -> tuple[str, str]:
-    """Inspect current URL, title, visible text, and iframes.
+async def _click_first_visible(page: Page, selectors: tuple[str, ...]) -> bool:
+    for sel in selectors:
+        loc = page.locator(sel)
+        try:
+            cnt = await loc.count()
+            for i in range(cnt):
+                el = loc.nth(i)
+                if await el.is_visible():
+                    await el.click(timeout=4000)
+                    return True
+        except Exception:
+            continue
+    return False
+
+
+def classify_page_snapshot(
+    url: str,
+    title: str,
+    text: str,
+    alerts: str,
+    iframes: list[str],
+    has_otp: bool,
+    has_email: bool,
+    has_pwd: bool,
+) -> tuple[str, str]:
+    """Classify a rendered page snapshot into a login state.
 
     Returns `(state_kind, detail)` where `state_kind` is one of:
-    `logged_in`, `otp_prompt`, `password_prompt`, `verify`, `2fa`, `banned`, `landing`, `unknown`.
+    `logged_in`, `wrong_password`, `otp_prompt`, `password_prompt`,
+    `verify`, `2fa`, `banned`, `landing`, `unknown`.
     """
-    url = (page.url or "").lower()
-    try:
-        title = (await page.title() or "").strip()
-    except Exception:
-        title = ""
-
-    try:
-        info = await page.evaluate(
-            """() => {
-                const text = (document.body ? document.body.innerText : '').slice(0, 3000);
-                const iframes = Array.from(document.querySelectorAll('iframe')).map(f => (f.src || f.title || '').toLowerCase());
-                const hasOtp = !!document.querySelector('input[autocomplete="one-time-code"], input[aria-label*="security code" i], input[aria-label*="6-digit" i], input[inputmode="numeric"]');
-                const hasEmail = !!document.querySelector('input[placeholder*="email" i], input[aria-label*="email" i]');
-                const hasPwd = !!document.querySelector('input[type="password"]');
-                return { text, iframes, hasOtp, hasEmail, hasPwd };
-            }"""
-        )
-    except Exception:
-        return "unknown", f"url={url}"
-
-    text: str = info.get("text") or ""
-    low = text.lower()
-    iframes: list[str] = info.get("iframes") or []
+    low_url = (url or "").lower()
+    low = (text or "").lower()
+    low_alerts = (alerts or "").lower()
+    combined_low = f"{low_alerts}\n{low}"
 
     # Check if already on chat workspace
-    if "muse.ai" in url and ("chat" in title.lower() or ("chats" in low and "muse" in low and not info.get("hasEmail"))):
+    if "muse.ai" in low_url and (
+        "chat" in (title or "").lower()
+        or ("chats" in low and "muse" in low and not has_email and not has_pwd)
+    ):
         return "logged_in", f"title={title}"
 
+    # Check wrong password first (stays on password screen with inline error)
+    for hint in WRONG_PASSWORD_HINTS:
+        if hint in combined_low:
+            return "wrong_password", f"密码错误: {alerts or hint}"
+
     # Check captcha / checkpoint iframes or URLs
-    if any(k in url for k in ("checkpoint", "challenge", "captcha", "verify", "blocked")):
-        return "verify", f"风控/验证跳转: {page.url}"
+    if any(k in low_url for k in ("checkpoint", "challenge", "captcha", "verify", "blocked")):
+        return "verify", f"风控/验证跳转: {url}"
     if any(any(k in src for k in ("captcha", "arkose", "turnstile", "funcaptcha", "challenge")) for src in iframes):
         return "verify", "检测到人机验证组件 (CAPTCHA/Challenge)"
+
+    for hint in ADD_CARD_HINTS:
+        if hint in low:
+            return "verify", f"页面弹出绑卡提示 ({hint})，已按策略跳过"
 
     for hint in VERIFY_TEXT_HINTS:
         if hint in low:
@@ -228,21 +393,113 @@ async def _detect_page_state(page: Page) -> tuple[str, str]:
         if hint in low:
             return "banned", f"账号失效或受限: {hint}"
 
-    for hint in TWO_FA_TEXT_HINTS:
+    # Guard: muse.ai marketing landing page mentions apps like WhatsApp below the fold.
+    # Never classify the email-entry landing page as External 2FA.
+    if has_email and not has_pwd and not has_otp:
+        return "landing", "位于邮箱输入页"
+
+    if has_pwd:
+        return "password_prompt", "页面要求输入密码"
+
+    # External 2FA methods that explicitly require non-email channels (caller may still try switching to email)
+    for hint in NON_EMAIL_2FA_HINTS:
         if hint in low:
             return "2fa", f"需要额外两步验证: {hint}"
 
-    if info.get("hasOtp") or "enter your code" in low or "code we sent" in low or "6-digit" in low:
+    # Email Challenge (including 2FA screens whose code is sent to email)
+    if (
+        has_otp
+        or "enter your code" in low
+        or "enter the code" in low
+        or "code we sent" in low
+        or "6-digit" in low
+        or "8-digit" in low
+    ):
         return "otp_prompt", "等待邮箱验证码"
 
-    if info.get("hasPwd"):
-        return "password_prompt", "页面要求输入密码"
+    if "two-factor authentication" in low:
+        return "2fa", "需要额外两步验证: two-factor authentication"
 
-    if info.get("hasEmail"):
-        return "landing", "位于邮箱输入页"
+    snippet = re.sub(r"\s+", " ", text or "")[:160]
+    return "unknown", f"url={url} | {snippet}"
 
-    snippet = re.sub(r"\s+", " ", text)[:160]
-    return "unknown", f"url={page.url} | {snippet}"
+
+async def _detect_page_state(page: Page) -> tuple[str, str]:
+    """Inspect current URL, title, visible text, and iframes."""
+    url = page.url or ""
+    try:
+        title = (await page.title() or "").strip()
+    except Exception:
+        title = ""
+
+    try:
+        info = await page.evaluate(
+            """() => {
+                const isVis = (el) => {
+                    if (!el) return false;
+                    const s = getComputedStyle(el);
+                    if (s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0') return false;
+                    const r = el.getBoundingClientRect();
+                    return r.width > 0 && r.height > 0;
+                };
+                const anyVis = (sel) => Array.from(document.querySelectorAll(sel)).some(isVis);
+                const text = (document.body ? document.body.innerText : '').slice(0, 3500);
+                const alerts = Array.from(document.querySelectorAll('[role="alert"], .error, [data-error]'))
+                    .filter(isVis)
+                    .map(a => (a.innerText || '').trim())
+                    .filter(Boolean)
+                    .join(' | ');
+                const iframes = Array.from(document.querySelectorAll('iframe')).map(f => (f.src || f.title || '').toLowerCase());
+                const hasOtp = anyVis('input[autocomplete="one-time-code"], input[aria-label*="security code" i], input[aria-label*="6-digit" i], input[aria-label*="8-digit" i], input[aria-label*="verification code" i], input[inputmode="numeric"]');
+                const hasEmail = anyVis('input[type="email"], input[placeholder*="email" i], input[aria-label*="email" i]');
+                const hasPwd = anyVis('input[type="password"]');
+                return { text, alerts, iframes, hasOtp, hasEmail, hasPwd };
+            }"""
+        )
+    except Exception:
+        return "unknown", f"url={url}"
+
+    return classify_page_snapshot(
+        url=url,
+        title=title,
+        text=info.get("text") or "",
+        alerts=info.get("alerts") or "",
+        iframes=info.get("iframes") or [],
+        has_otp=bool(info.get("hasOtp")),
+        has_email=bool(info.get("hasEmail")),
+        has_pwd=bool(info.get("hasPwd")),
+    )
+
+
+async def _detect_otp_invalid_error(page: Page) -> str | None:
+    """Return error text if the OTP page reports an invalid or expired code."""
+    try:
+        info = await page.evaluate(
+            """() => {
+                const isVis = (el) => {
+                    if (!el) return false;
+                    const s = getComputedStyle(el);
+                    if (s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0') return false;
+                    const r = el.getBoundingClientRect();
+                    return r.width > 0 && r.height > 0;
+                };
+                const alerts = Array.from(document.querySelectorAll('[role="alert"], .error, [data-error]'))
+                    .filter(isVis)
+                    .map(a => (a.innerText || '').trim())
+                    .filter(Boolean)
+                    .join(' | ');
+                const text = (document.body ? document.body.innerText : '').slice(0, 2000);
+                return { alerts, text };
+            }"""
+        )
+    except Exception:
+        return None
+    alerts = str(info.get("alerts") or "")
+    combined = f"{alerts}\n{info.get('text') or ''}".lower()
+    for hint in OTP_INVALID_HINTS:
+        if hint in combined:
+            return alerts or hint
+    return None
 
 
 async def validate_cookies_http(
@@ -295,6 +552,473 @@ async def validate_cookies_http(
         return False, f"校验网络错误: {str(exc)[:100]}"
 
 
+async def _settle_and_validate_cookies(
+    page: Page,
+    ctx: BrowserContext,
+    lease: ProxyLease,
+    initial_cookies: list[dict[str, Any]],
+) -> LoginResult:
+    cookies = initial_cookies
+    for _ in range(7):
+        names = {c.get("name") for c in cookies}
+        if "hatch_vml" in names and "hatch_gw" in names:
+            break
+        await page.wait_for_timeout(1000)
+        cookies = await _extract_muse_cookies(ctx)
+
+    by_name = {c["name"]: c["value"] for c in cookies}
+    hdr = "; ".join(f"{k}={v}" for k, v in by_name.items())
+    ok, val_msg = await validate_cookies_http("", hdr, lease.proxy_url)
+    core_found = [
+        k
+        for k in ("hatch_sess", "hatch_vml", "hatch_gw", "hatch_native_auth_device", "__Host-hatch_one_tap")
+        if k in by_name
+    ]
+    reason = f"提取成功 ({', '.join(core_found)}) | 复检: {val_msg}"
+    return LoginResult(
+        status=AccountStatus.SUCCESS,
+        reason=reason,
+        cookies=cookies,
+        cookie_valid=1 if ok else 0,
+        is_risk_event=False,
+    )
+
+
+async def _try_switch_to_password(page: Page, log: LogCallback) -> tuple[bool, str, str]:
+    clicked = await _click_first_visible(page, PASSWORD_SWITCH_SELECTORS)
+    if not clicked:
+        return False, "otp_prompt", "未找到切换密码登录按钮"
+    await log("info", "已点击切换密码登录，等待密码输入框...")
+    for _ in range(8):
+        await page.wait_for_timeout(1000)
+        st, dt = await _detect_page_state(page)
+        if st == "password_prompt":
+            return True, st, dt
+        if st in ("verify", "banned", "2fa", "logged_in"):
+            return False, st, dt
+    st, dt = await _detect_page_state(page)
+    return st == "password_prompt", st, dt
+
+
+async def _try_switch_to_otp(page: Page, log: LogCallback) -> tuple[bool, str, str]:
+    clicked = await _click_first_visible(page, OTP_SWITCH_SELECTORS)
+    if not clicked:
+        return False, "password_prompt", "未找到切换邮箱验证码按钮"
+    await log("info", "已点击切换邮箱验证码登录，等待验证码页面...")
+    for _ in range(8):
+        await page.wait_for_timeout(1000)
+        st, dt = await _detect_page_state(page)
+        if st == "otp_prompt":
+            return True, st, dt
+        if st in ("verify", "banned", "2fa", "logged_in"):
+            return False, st, dt
+    st, dt = await _detect_page_state(page)
+    return st == "otp_prompt", st, dt
+
+
+async def _try_switch_2fa_to_email(
+    page: Page,
+    mail_url: str,
+    mail_client: MailClient,
+    baseline: MailSnapshot | None,
+    log: LogCallback,
+) -> tuple[bool, str, str, MailSnapshot | None]:
+    """Attempt to switch a 2FA screen (directly or via `Try another way`) to email verification."""
+    # Refresh mailbox baseline before triggering email code delivery
+    fresh_baseline = baseline
+    try:
+        fresh_baseline = await mail_client.fetch_snapshot(mail_url)
+    except Exception:
+        pass
+
+    picked_email = await _click_first_visible(page, TWO_FA_EMAIL_OPTION_SELECTORS)
+    if not picked_email:
+        opened_menu = await _click_first_visible(page, TWO_FA_TRY_ANOTHER_SELECTORS)
+        if not opened_menu:
+            return False, "2fa", "两步验证页面未提供切换邮箱验证入口", fresh_baseline
+        await log("info", "两步验证页已点击 Try another way，查找邮箱验证选项...")
+        for _ in range(4):
+            await page.wait_for_timeout(1000)
+            picked_email = await _click_first_visible(page, TWO_FA_EMAIL_OPTION_SELECTORS)
+            if picked_email:
+                break
+
+    if not picked_email:
+        return False, "2fa", "两步验证仅支持外部方式（未提供邮箱验证码选项）", fresh_baseline
+
+    await log("info", "已选择邮箱验证方式，等待发送验证码...")
+    await page.wait_for_timeout(700)
+    await _click_first_visible(
+        page,
+        (
+            'button[type="submit"]:has-text("Continue")',
+            'button:has-text("Continue")',
+            'button[type="submit"]:has-text("Next")',
+            'button:has-text("Next")',
+            'button:has-text("Send code")',
+            'button:has-text("Send")',
+        ),
+    )
+
+    for _ in range(8):
+        await page.wait_for_timeout(1000)
+        st, dt = await _detect_page_state(page)
+        if st == "otp_prompt":
+            return True, st, dt, fresh_baseline
+        if st in ("verify", "banned", "logged_in"):
+            return False, st, dt, fresh_baseline
+
+    st, dt = await _detect_page_state(page)
+    return st == "otp_prompt", st, dt, fresh_baseline
+
+
+async def _fill_and_submit_otp(page: Page, code: str) -> None:
+    otp_loc = page.locator(
+        'input[autocomplete="one-time-code"], '
+        'input[aria-label*="security code" i], '
+        'input[aria-label*="6-digit" i], '
+        'input[aria-label*="8-digit" i], '
+        'input[aria-label*="verification code" i], '
+        'input[inputmode="numeric"]'
+    )
+    cnt = await otp_loc.count()
+    if cnt == 1:
+        await otp_loc.first.click()
+        await page.wait_for_timeout(random.randint(200, 450))
+        await otp_loc.first.fill("")
+        await otp_loc.first.type(code, delay=random.randint(60, 115))
+    elif cnt >= len(code):
+        # Clear all OTP boxes first in case this is a retry after an expired code
+        for idx in range(min(cnt, 8)):
+            try:
+                await otp_loc.nth(idx).fill("")
+            except Exception:
+                pass
+        for idx, ch in enumerate(code):
+            await otp_loc.nth(idx).fill(ch)
+            await page.wait_for_timeout(random.randint(50, 110))
+    else:
+        fallback_in = page.locator('input:not([type="hidden"]):not([type="checkbox"])').first
+        await fallback_in.click()
+        await fallback_in.fill("")
+        await fallback_in.type(code, delay=random.randint(60, 115))
+
+    await page.wait_for_timeout(1800)
+    submit_btn = page.locator(
+        'button[data-pel-click="login_otp_confirm_click"], '
+        'button[type="submit"]:has-text("Next"), '
+        'button[type="submit"]:has-text("Continue"), '
+        'button[type="submit"]:has-text("Verify"), '
+        'button:has-text("Next"), '
+        'button:has-text("Continue")'
+    )
+    if await submit_btn.count() > 0:
+        try:
+            if await submit_btn.first.is_visible() and await submit_btn.first.is_enabled():
+                await submit_btn.first.click(timeout=3000)
+        except Exception:
+            pass
+
+
+async def _complete_otp_login(
+    page: Page,
+    ctx: BrowserContext,
+    account_id: int,
+    mail_url: str,
+    baseline: MailSnapshot | None,
+    lease: ProxyLease,
+    mail_client: MailClient,
+    mail_timeout: int,
+    mail_interval: int,
+    cancel_event: asyncio.Event | None,
+    log: LogCallback,
+) -> LoginResult:
+    cur_baseline = baseline
+    rejected_codes: set[str] = set()
+
+    for otp_attempt in range(2):
+        await log("info", f"已进入验证码页，轮询接码中 (超时 {mail_timeout}s)...")
+        code, snap = await mail_client.wait_for_new_code(
+            mail_url=mail_url,
+            baseline=cur_baseline,
+            timeout_sec=mail_timeout,
+            interval_sec=mail_interval,
+            cancel_event=cancel_event,
+            exclude_codes=rejected_codes or None,
+        )
+        if cancel_event and cancel_event.is_set():
+            return LoginResult(status=AccountStatus.PENDING, reason="任务已停止")
+
+        if snap and snap.is_invalid_mailbox:
+            shot = await _save_screenshot(page, account_id, "invalid_mailbox")
+            return LoginResult(
+                status=AccountStatus.INVALID_OR_BANNED,
+                reason=f"接码邮箱不可用: {snap.invalid_reason}",
+                screenshot_path=shot,
+                is_risk_event=False,
+            )
+
+        if not code:
+            shot = await _save_screenshot(page, account_id, "mail_timeout")
+            extra = f" (最新邮件: {snap.subject})" if (snap and snap.subject) else ""
+            return LoginResult(
+                status=AccountStatus.MAIL_TIMEOUT,
+                reason=f"等待 {mail_timeout}s 未收到新验证码{extra}",
+                screenshot_path=shot,
+                is_risk_event=False,
+            )
+
+        await log("info", f"收到验证码 {code}，正在填入登录...")
+        await _fill_and_submit_otp(page, code)
+
+        should_retry = False
+        for _ in range(25):
+            await page.wait_for_timeout(1000)
+            if cancel_event and cancel_event.is_set():
+                return LoginResult(status=AccountStatus.PENDING, reason="任务已停止")
+
+            cookies = await _extract_muse_cookies(ctx)
+            if _has_hatch_sess(cookies):
+                return await _settle_and_validate_cookies(page, ctx, lease, cookies)
+
+            invalid_err = await _detect_otp_invalid_error(page)
+            if invalid_err:
+                rejected_codes.add(code)
+                if otp_attempt == 0:
+                    cur_baseline = snap or cur_baseline
+                    try:
+                        cur_baseline = await mail_client.fetch_snapshot(mail_url)
+                    except Exception:
+                        pass
+                    resent = await _click_first_visible(page, RESEND_CODE_SELECTORS)
+                    if resent:
+                        await log("warn", "验证码提示错误或已过期，已点击 Resend code 刷新基线重新接码 (第 1 次重试)...")
+                        await page.wait_for_timeout(1500)
+                        should_retry = True
+                        break
+                    shot = await _save_screenshot(page, account_id, "otp_invalid")
+                    return LoginResult(
+                        status=AccountStatus.MAIL_TIMEOUT,
+                        reason=f"验证码无效或已过期 ({invalid_err})，未找到重发按钮",
+                        screenshot_path=shot,
+                        is_risk_event=False,
+                    )
+                shot = await _save_screenshot(page, account_id, "otp_invalid_retry")
+                return LoginResult(
+                    status=AccountStatus.MAIL_TIMEOUT,
+                    reason=f"重发验证码后仍提示无效或已过期 ({invalid_err})",
+                    screenshot_path=shot,
+                    is_risk_event=False,
+                )
+
+            cur_state, cur_detail = await _detect_page_state(page)
+            if cur_state == "verify":
+                shot = await _save_screenshot(page, account_id, "post_otp_verify")
+                return LoginResult(AccountStatus.NEED_VERIFY, cur_detail, screenshot_path=shot, is_risk_event=True)
+            if cur_state == "2fa":
+                shot = await _save_screenshot(page, account_id, "post_otp_2fa")
+                return LoginResult(AccountStatus.NEED_2FA, cur_detail, screenshot_path=shot, is_risk_event=False)
+            if cur_state == "banned":
+                shot = await _save_screenshot(page, account_id, "post_otp_banned")
+                return LoginResult(AccountStatus.INVALID_OR_BANNED, cur_detail, screenshot_path=shot, is_risk_event=False)
+
+        if should_retry:
+            continue
+
+        cur_state, cur_detail = await _detect_page_state(page)
+        shot = await _save_screenshot(page, account_id, "no_cookie")
+        if cur_state == "verify":
+            return LoginResult(AccountStatus.NEED_VERIFY, cur_detail, screenshot_path=shot, is_risk_event=True)
+        if cur_state == "banned":
+            return LoginResult(AccountStatus.INVALID_OR_BANNED, cur_detail, screenshot_path=shot, is_risk_event=False)
+        return LoginResult(
+            AccountStatus.UNKNOWN_ERROR,
+            f"提交验证码后未提取到 hatch_sess ({cur_detail})",
+            screenshot_path=shot,
+        )
+
+    shot = await _save_screenshot(page, account_id, "otp_exhausted")
+    return LoginResult(AccountStatus.MAIL_TIMEOUT, "验证码重试后仍未通过", screenshot_path=shot, is_risk_event=False)
+
+
+async def _complete_password_login(
+    page: Page,
+    ctx: BrowserContext,
+    account_id: int,
+    password: str,
+    mail_url: str,
+    baseline: MailSnapshot | None,
+    lease: ProxyLease,
+    mail_client: MailClient,
+    mail_timeout: int,
+    mail_interval: int,
+    cancel_event: asyncio.Event | None,
+    log: LogCallback,
+) -> LoginResult:
+    await log("info", "已进入密码输入页，正在填入密码登录...")
+    pwd_loc = page.locator('input[type="password"]:visible')
+    if await pwd_loc.count() == 0:
+        pwd_loc = page.locator('input[type="password"]')
+    if await pwd_loc.count() == 0:
+        shot = await _save_screenshot(page, account_id, "no_pwd_input")
+        return LoginResult(AccountStatus.UNKNOWN_ERROR, "未找到密码输入框", screenshot_path=shot)
+
+    await pwd_loc.first.click()
+    await page.wait_for_timeout(random.randint(200, 450))
+    await pwd_loc.first.fill("")
+    # Never log plaintext password!
+    await pwd_loc.first.type(password, delay=random.randint(45, 95))
+    await page.wait_for_timeout(random.randint(350, 800))
+
+    clicked_submit = await _click_first_visible(
+        page,
+        (
+            'button[type="submit"]:has-text("Log in")',
+            'button[type="submit"]:has-text("Continue")',
+            'button[type="submit"]:has-text("Sign in")',
+            'button[type="submit"]:has-text("Next")',
+            'button[type="submit"]',
+            'button:has-text("Log in")',
+            'button:has-text("Continue")',
+            'button:has-text("Sign in")',
+            'button:has-text("Next")',
+        ),
+    )
+    if not clicked_submit:
+        await pwd_loc.first.press("Enter")
+
+    await log("info", "已提交密码，等待登录响应...")
+
+    for tick in range(25):
+        await page.wait_for_timeout(1000)
+        if cancel_event and cancel_event.is_set():
+            return LoginResult(status=AccountStatus.PENDING, reason="任务已停止")
+
+        cookies = await _extract_muse_cookies(ctx)
+        if _has_hatch_sess(cookies):
+            return await _settle_and_validate_cookies(page, ctx, lease, cookies)
+
+        cur_state, cur_detail = await _detect_page_state(page)
+        if cur_state == "wrong_password":
+            shot = await _save_screenshot(page, account_id, "wrong_password")
+            return LoginResult(
+                AccountStatus.WRONG_PASSWORD,
+                cur_detail,
+                screenshot_path=shot,
+                is_risk_event=False,
+            )
+        if cur_state == "verify":
+            shot = await _save_screenshot(page, account_id, "post_pwd_verify")
+            return LoginResult(AccountStatus.NEED_VERIFY, cur_detail, screenshot_path=shot, is_risk_event=True)
+        if cur_state == "2fa":
+            if mail_url:
+                switched, new_st, new_dt, fresh_base = await _try_switch_2fa_to_email(
+                    page=page,
+                    mail_url=mail_url,
+                    mail_client=mail_client,
+                    baseline=baseline,
+                    log=log,
+                )
+                if switched:
+                    return await _complete_otp_login(
+                        page=page,
+                        ctx=ctx,
+                        account_id=account_id,
+                        mail_url=mail_url,
+                        baseline=fresh_base,
+                        lease=lease,
+                        mail_client=mail_client,
+                        mail_timeout=mail_timeout,
+                        mail_interval=mail_interval,
+                        cancel_event=cancel_event,
+                        log=log,
+                    )
+                if new_st == "verify":
+                    shot = await _save_screenshot(page, account_id, "post_pwd_2fa_verify")
+                    return LoginResult(AccountStatus.NEED_VERIFY, new_dt, screenshot_path=shot, is_risk_event=True)
+                if new_st == "banned":
+                    shot = await _save_screenshot(page, account_id, "post_pwd_2fa_banned")
+                    return LoginResult(AccountStatus.INVALID_OR_BANNED, new_dt, screenshot_path=shot, is_risk_event=False)
+                cur_detail = new_dt or cur_detail
+            shot = await _save_screenshot(page, account_id, "post_pwd_2fa")
+            return LoginResult(AccountStatus.NEED_2FA, cur_detail, screenshot_path=shot, is_risk_event=False)
+        if cur_state == "banned":
+            shot = await _save_screenshot(page, account_id, "post_pwd_banned")
+            return LoginResult(AccountStatus.INVALID_OR_BANNED, cur_detail, screenshot_path=shot, is_risk_event=False)
+        if cur_state == "otp_prompt":
+            if mail_url:
+                await log("info", "密码已通过，触发异地二次邮箱验证，自动使用备用接码链接...")
+                return await _complete_otp_login(
+                    page=page,
+                    ctx=ctx,
+                    account_id=account_id,
+                    mail_url=mail_url,
+                    baseline=baseline,
+                    lease=lease,
+                    mail_client=mail_client,
+                    mail_timeout=mail_timeout,
+                    mail_interval=mail_interval,
+                    cancel_event=cancel_event,
+                    log=log,
+                )
+            shot = await _save_screenshot(page, account_id, "pwd_need_email_code")
+            return LoginResult(
+                AccountStatus.NEED_VERIFY,
+                "提交密码后页面要求邮箱验证码，但该账号未提供接码链接",
+                screenshot_path=shot,
+                is_risk_event=False,
+            )
+
+        # After a few seconds still on password screen, check for generic inline alert text
+        if tick >= 3 and cur_state == "password_prompt":
+            try:
+                err_text = await page.evaluate(
+                    """() => {
+                        const alerts = Array.from(document.querySelectorAll('[role="alert"], .error, [data-error]'));
+                        return alerts.map(a => (a.innerText || '').trim()).filter(Boolean).join(' | ');
+                    }"""
+                )
+            except Exception:
+                err_text = ""
+            if err_text:
+                low_err = err_text.lower()
+                shot = await _save_screenshot(page, account_id, "pwd_error")
+                if any(k in low_err for k in ("password", "incorrect", "wrong", "invalid", "match", "密码")):
+                    return LoginResult(
+                        AccountStatus.WRONG_PASSWORD,
+                        f"密码校验失败: {err_text}",
+                        screenshot_path=shot,
+                        is_risk_event=False,
+                    )
+                if any(k in low_err for k in ("too many", "try again", "verify", "robot", "captcha")):
+                    return LoginResult(
+                        AccountStatus.NEED_VERIFY,
+                        f"密码登录触发风控: {err_text}",
+                        screenshot_path=shot,
+                        is_risk_event=True,
+                    )
+                return LoginResult(
+                    AccountStatus.UNKNOWN_ERROR,
+                    f"密码提交提示异常: {err_text}",
+                    screenshot_path=shot,
+                    is_risk_event=False,
+                )
+
+    cur_state, cur_detail = await _detect_page_state(page)
+    shot = await _save_screenshot(page, account_id, "post_pwd_no_cookie")
+    if cur_state == "wrong_password":
+        return LoginResult(AccountStatus.WRONG_PASSWORD, cur_detail, screenshot_path=shot, is_risk_event=False)
+    if cur_state == "verify":
+        return LoginResult(AccountStatus.NEED_VERIFY, cur_detail, screenshot_path=shot, is_risk_event=True)
+    if cur_state == "banned":
+        return LoginResult(AccountStatus.INVALID_OR_BANNED, cur_detail, screenshot_path=shot, is_risk_event=False)
+    return LoginResult(
+        AccountStatus.UNKNOWN_ERROR,
+        f"提交密码后未提取到 hatch_sess ({cur_detail})",
+        screenshot_path=shot,
+    )
+
+
 async def login_account_auto(
     account: dict[str, Any],
     lease: ProxyLease,
@@ -303,31 +1027,50 @@ async def login_account_auto(
     cancel_event: asyncio.Event | None = None,
     log: LogCallback = _noop_log,
 ) -> LoginResult:
-    """Execute automated anti-detect email-OTP login for one Muse account."""
+    """Execute adaptive automated login (password / email OTP / hybrid) for one Muse account."""
     account_id = int(account["id"])
     email = str(account["email"])
-    mail_url = str(account["mail_url"])
+    mail_url = str(account.get("mail_url") or "").strip()
+    password = str(account.get("password") or "").strip()
+    hybrid_pref = str(settings.get("hybrid_login_preference") or "password_first")
 
-    # Step 0: Pre-check mailbox baseline before touching proxy/browser
-    baseline: MailSnapshot | None = None
-    try:
-        baseline = await mail_client.fetch_snapshot(mail_url)
-    except Exception as exc:
-        await log("warn", f"接码基线预检失败（将继续尝试）: {str(exc)[:80]}")
-
-    if baseline and baseline.is_suspended_notice and settings.get("skip_suspended_mail_precheck", True):
-        low_body = (baseline.body_text or "").lower()
-        if "confirm you're human" in low_body or "confirm it's you" in low_body or "30 days" in low_body:
-            return LoginResult(
-                status=AccountStatus.NEED_VERIFY,
-                reason=f"邮箱预检发现 Meta 人机验证/30天申诉邮件 ({baseline.timestamp})，已跳过防触发风控",
-                is_risk_event=False,
-            )
+    if not mail_url and not password:
         return LoginResult(
-            status=AccountStatus.INVALID_OR_BANNED,
-            reason=f"邮箱预检发现 Meta 封禁/异常邮件: {baseline.subject} ({baseline.timestamp})",
+            status=AccountStatus.UNKNOWN_ERROR,
+            reason="账号缺少密码与接码链接，无法执行登录",
             is_risk_event=False,
         )
+
+    # Step 0: Pre-check mailbox baseline before touching proxy/browser (when mail_url is present)
+    baseline: MailSnapshot | None = None
+    if mail_url:
+        try:
+            baseline = await mail_client.fetch_snapshot(mail_url)
+        except Exception as exc:
+            await log("warn", f"接码基线预检失败（将继续尝试）: {str(exc)[:80]}")
+
+        if baseline and baseline.is_invalid_mailbox:
+            if not password:
+                return LoginResult(
+                    status=AccountStatus.INVALID_OR_BANNED,
+                    reason=f"接码邮箱不可用: {baseline.invalid_reason}",
+                    is_risk_event=False,
+                )
+            await log("warn", f"备用接码邮箱提示不可用 ({baseline.invalid_reason})，将优先尝试密码直登")
+
+        if baseline and baseline.is_suspended_notice and settings.get("skip_suspended_mail_precheck", True):
+            low_body = (baseline.body_text or "").lower()
+            if "confirm you're human" in low_body or "confirm it's you" in low_body or "30 days" in low_body:
+                return LoginResult(
+                    status=AccountStatus.NEED_VERIFY,
+                    reason=f"邮箱预检发现 Meta 人机验证/30天申诉邮件 ({baseline.timestamp})，已跳过防触发风控",
+                    is_risk_event=False,
+                )
+            return LoginResult(
+                status=AccountStatus.INVALID_OR_BANNED,
+                reason=f"邮箱预检发现 Meta 封禁/异常邮件: {baseline.subject} ({baseline.timestamp})",
+                is_risk_event=False,
+            )
 
     headless = bool(settings.get("headless", False))
     channel = str(settings.get("browser_channel") or "chrome")
@@ -353,13 +1096,19 @@ async def login_account_auto(
             if cancel_event and cancel_event.is_set():
                 return LoginResult(status=AccountStatus.PENDING, reason="任务已停止")
 
-            # Locate email input (if hidden behind Log in button, click Log in first)
-            email_loc = page.locator('input[placeholder*="email" i], input[aria-label*="email" i]')
+            # Locate email input (if hidden behind Continue with email / Log in button, click first)
+            email_loc = page.locator('input[type="email"], input[placeholder*="email" i], input[aria-label*="email" i]')
             if await email_loc.count() == 0:
-                login_btn = page.locator('button:has-text("Log in"), a:has-text("Log in")')
-                if await login_btn.count() > 0:
-                    await login_btn.first.click()
-                    await page.wait_for_timeout(random.randint(1500, 2500))
+                await _click_first_visible(
+                    page,
+                    (
+                        'button:has-text("Continue with email")',
+                        'a:has-text("Continue with email")',
+                        'button:has-text("Log in")',
+                        'a:has-text("Log in")',
+                    ),
+                )
+                await page.wait_for_timeout(random.randint(1500, 2500))
 
             if await email_loc.count() == 0:
                 state, detail = await _detect_page_state(page)
@@ -376,10 +1125,18 @@ async def login_account_auto(
             await email_loc.first.type(email, delay=random.randint(45, 90))
             await page.wait_for_timeout(random.randint(400, 900))
 
-            # Click Continue
-            cont_btn = page.locator('button[type="submit"]:has-text("Continue"), button:has-text("Continue")').first
-            await cont_btn.click()
-            await log("info", "已提交邮箱，等待页面跳转至验证码输入")
+            cont_clicked = await _click_first_visible(
+                page,
+                (
+                    'button[type="submit"]:has-text("Continue")',
+                    'button:has-text("Continue")',
+                    'button[type="submit"]:has-text("Next")',
+                    'button[type="submit"]',
+                ),
+            )
+            if not cont_clicked:
+                await email_loc.first.press("Enter")
+            await log("info", "已提交邮箱，等待登录验证方式...")
 
             # Wait up to 15s for state transition out of landing
             state = "landing"
@@ -389,7 +1146,6 @@ async def login_account_auto(
                 state, detail = await _detect_page_state(page)
                 if state != "landing":
                     break
-                # Check inline error message on landing page
                 err_text = await page.evaluate(
                     """() => {
                         const alerts = Array.from(document.querySelectorAll('[role="alert"], .error, [data-error]'));
@@ -403,136 +1159,138 @@ async def login_account_auto(
                         return LoginResult(AccountStatus.NEED_VERIFY, f"发码风控: {err_text}", screenshot_path=shot, is_risk_event=True)
                     return LoginResult(AccountStatus.INVALID_OR_BANNED, f"邮箱校验失败: {err_text}", screenshot_path=shot)
 
-            # If password screen appeared, check if "Try another way" / "Log in with code" is available
-            if state == "password_prompt":
-                alt = page.locator('button:has-text("Try another way"), button:has-text("Email code"), button:has-text("Send code"), button:has-text("Log in with code")')
-                if await alt.count() > 0:
-                    await alt.first.click()
-                    await page.wait_for_timeout(3000)
-                    state, detail = await _detect_page_state(page)
+            if state == "logged_in":
+                cookies = await _extract_muse_cookies(ctx)
+                if _has_hatch_sess(cookies):
+                    return await _settle_and_validate_cookies(page, ctx, lease, cookies)
 
             if state == "verify":
                 shot = await _save_screenshot(page, account_id, "verify")
                 return LoginResult(AccountStatus.NEED_VERIFY, detail, screenshot_path=shot, is_risk_event=True)
             if state == "2fa":
+                if mail_url:
+                    switched, new_st, new_dt, fresh_base = await _try_switch_2fa_to_email(
+                        page=page,
+                        mail_url=mail_url,
+                        mail_client=mail_client,
+                        baseline=baseline,
+                        log=log,
+                    )
+                    if switched:
+                        return await _complete_otp_login(
+                            page=page,
+                            ctx=ctx,
+                            account_id=account_id,
+                            mail_url=mail_url,
+                            baseline=fresh_base,
+                            lease=lease,
+                            mail_client=mail_client,
+                            mail_timeout=mail_timeout,
+                            mail_interval=mail_interval,
+                            cancel_event=cancel_event,
+                            log=log,
+                        )
+                    if new_st == "verify":
+                        shot = await _save_screenshot(page, account_id, "2fa_verify")
+                        return LoginResult(AccountStatus.NEED_VERIFY, new_dt, screenshot_path=shot, is_risk_event=True)
+                    if new_st == "banned":
+                        shot = await _save_screenshot(page, account_id, "2fa_banned")
+                        return LoginResult(AccountStatus.INVALID_OR_BANNED, new_dt, screenshot_path=shot, is_risk_event=False)
+                    detail = new_dt or detail
                 shot = await _save_screenshot(page, account_id, "2fa")
                 return LoginResult(AccountStatus.NEED_2FA, detail, screenshot_path=shot, is_risk_event=False)
             if state == "banned":
                 shot = await _save_screenshot(page, account_id, "banned")
                 return LoginResult(AccountStatus.INVALID_OR_BANNED, detail, screenshot_path=shot, is_risk_event=False)
-            if state == "password_prompt":
-                shot = await _save_screenshot(page, account_id, "password_only")
-                return LoginResult(AccountStatus.NEED_2FA, "账号要求密码登录且无邮箱验证码入口", screenshot_path=shot)
-            if state != "otp_prompt":
-                shot = await _save_screenshot(page, account_id, "unexpected_after_email")
-                return LoginResult(AccountStatus.UNKNOWN_ERROR, f"提交邮箱后页面异常: {detail}", screenshot_path=shot)
 
-            # Step 2: Poll mail API for fresh 6-digit login code
-            await log("info", f"已进入验证码页，轮询接码中 (超时 {mail_timeout}s)...")
-            code, snap = await mail_client.wait_for_new_code(
-                mail_url=mail_url,
-                baseline=baseline,
-                timeout_sec=mail_timeout,
-                interval_sec=mail_interval,
-                cancel_event=cancel_event,
+            action = choose_auth_action(
+                state=state,
+                has_password=bool(password),
+                has_mail_url=bool(mail_url),
+                hybrid_preference=hybrid_pref,
             )
-            if cancel_event and cancel_event.is_set():
-                return LoginResult(status=AccountStatus.PENDING, reason="任务已停止")
 
-            if not code:
-                shot = await _save_screenshot(page, account_id, "mail_timeout")
-                extra = f" (最新邮件: {snap.subject})" if (snap and snap.subject) else ""
-                return LoginResult(
-                    status=AccountStatus.MAIL_TIMEOUT,
-                    reason=f"等待 {mail_timeout}s 未收到新验证码{extra}",
-                    screenshot_path=shot,
-                    is_risk_event=False,
+            if action == "switch_to_password":
+                switched, new_state, new_detail = await _try_switch_to_password(page, log)
+                if switched:
+                    state, detail = new_state, new_detail
+                    action = "use_password"
+                elif new_state in ("verify", "banned", "2fa"):
+                    shot = await _save_screenshot(page, account_id, f"switch_pwd_{new_state}")
+                    if new_state == "verify":
+                        return LoginResult(AccountStatus.NEED_VERIFY, new_detail, screenshot_path=shot, is_risk_event=True)
+                    if new_state == "2fa":
+                        return LoginResult(AccountStatus.NEED_2FA, new_detail, screenshot_path=shot, is_risk_event=False)
+                    return LoginResult(AccountStatus.INVALID_OR_BANNED, new_detail, screenshot_path=shot, is_risk_event=False)
+                elif mail_url:
+                    await log("info", "页面未提供密码登录入口，自动回退至邮箱接码流程")
+                    action = "use_otp"
+                else:
+                    shot = await _save_screenshot(page, account_id, "no_pwd_entry")
+                    return LoginResult(
+                        AccountStatus.NEED_VERIFY,
+                        "页面要求邮箱验证码且未找到密码登录入口，该账号未提供接码链接",
+                        screenshot_path=shot,
+                        is_risk_event=False,
+                    )
+
+            elif action == "switch_to_otp":
+                switched, new_state, new_detail = await _try_switch_to_otp(page, log)
+                if switched:
+                    state, detail = new_state, new_detail
+                    action = "use_otp"
+                elif new_state in ("verify", "banned", "2fa"):
+                    shot = await _save_screenshot(page, account_id, f"switch_otp_{new_state}")
+                    if new_state == "verify":
+                        return LoginResult(AccountStatus.NEED_VERIFY, new_detail, screenshot_path=shot, is_risk_event=True)
+                    if new_state == "2fa":
+                        return LoginResult(AccountStatus.NEED_2FA, new_detail, screenshot_path=shot, is_risk_event=False)
+                    return LoginResult(AccountStatus.INVALID_OR_BANNED, new_detail, screenshot_path=shot, is_risk_event=False)
+                elif password:
+                    await log("info", "页面未提供邮箱验证码切换入口，自动回退至密码登录")
+                    action = "use_password"
+                else:
+                    shot = await _save_screenshot(page, account_id, "password_only")
+                    return LoginResult(
+                        AccountStatus.NEED_VERIFY,
+                        "页面要求密码登录且无邮箱验证码入口，该账号未提供密码",
+                        screenshot_path=shot,
+                        is_risk_event=False,
+                    )
+
+            if action == "use_password":
+                return await _complete_password_login(
+                    page=page,
+                    ctx=ctx,
+                    account_id=account_id,
+                    password=password,
+                    mail_url=mail_url,
+                    baseline=baseline,
+                    lease=lease,
+                    mail_client=mail_client,
+                    mail_timeout=mail_timeout,
+                    mail_interval=mail_interval,
+                    cancel_event=cancel_event,
+                    log=log,
                 )
 
-            await log("info", f"收到验证码 {code}，正在填入登录...")
-            otp_loc = page.locator(
-                'input[autocomplete="one-time-code"], '
-                'input[aria-label*="security code" i], '
-                'input[aria-label*="6-digit" i], '
-                'input[inputmode="numeric"]'
-            )
-            cnt = await otp_loc.count()
-            if cnt == 1:
-                await otp_loc.first.click()
-                await page.wait_for_timeout(random.randint(200, 450))
-                await otp_loc.first.type(code, delay=random.randint(60, 115))
-            elif cnt >= 6:
-                for idx, ch in enumerate(code):
-                    await otp_loc.nth(idx).fill(ch)
-                    await page.wait_for_timeout(random.randint(50, 110))
-            else:
-                fallback_in = page.locator('input:not([type="hidden"]):not([type="checkbox"])').first
-                await fallback_in.click()
-                await fallback_in.type(code, delay=random.randint(60, 115))
-
-            # Muse auto-submits once 6 digits are entered; wait briefly then click Next only if still enabled
-            await page.wait_for_timeout(1800)
-            submit_btn = page.locator('button[data-pel-click="login_otp_confirm_click"], button[type="submit"]:has-text("Next"), button[type="submit"]:has-text("Continue")')
-            if await submit_btn.count() > 0:
-                try:
-                    if await submit_btn.first.is_enabled():
-                        await submit_btn.first.click(timeout=3000)
-                except Exception:
-                    pass
-
-            # Step 3: Wait up to 25s for bootstrap redirect & hatch_sess cookie
-            harvested: list[dict[str, Any]] = []
-            for _ in range(25):
-                await page.wait_for_timeout(1000)
-                cookies = await _extract_muse_cookies(ctx)
-                if _has_hatch_sess(cookies):
-                    # Wait up to 7s for hatch_vml / hatch_gw to finish settling after /api/session bootstrap
-                    for _ in range(7):
-                        names = {c.get("name") for c in cookies}
-                        if "hatch_vml" in names and "hatch_gw" in names:
-                            break
-                        await page.wait_for_timeout(1000)
-                        cookies = await _extract_muse_cookies(ctx)
-                    harvested = cookies
-                    break
-
-                cur_state, cur_detail = await _detect_page_state(page)
-                if cur_state == "verify":
-                    shot = await _save_screenshot(page, account_id, "post_otp_verify")
-                    return LoginResult(AccountStatus.NEED_VERIFY, cur_detail, screenshot_path=shot, is_risk_event=True)
-                if cur_state == "2fa":
-                    shot = await _save_screenshot(page, account_id, "post_otp_2fa")
-                    return LoginResult(AccountStatus.NEED_2FA, cur_detail, screenshot_path=shot)
-                if cur_state == "banned":
-                    shot = await _save_screenshot(page, account_id, "post_otp_banned")
-                    return LoginResult(AccountStatus.INVALID_OR_BANNED, cur_detail, screenshot_path=shot)
-
-            if not _has_hatch_sess(harvested):
-                cur_state, cur_detail = await _detect_page_state(page)
-                shot = await _save_screenshot(page, account_id, "no_cookie")
-                if cur_state == "verify":
-                    return LoginResult(AccountStatus.NEED_VERIFY, cur_detail, screenshot_path=shot, is_risk_event=True)
-                if cur_state == "banned":
-                    return LoginResult(AccountStatus.INVALID_OR_BANNED, cur_detail, screenshot_path=shot)
-                return LoginResult(
-                    AccountStatus.UNKNOWN_ERROR,
-                    f"提交验证码后未提取到 hatch_sess ({cur_detail})",
-                    screenshot_path=shot,
+            if action == "use_otp":
+                return await _complete_otp_login(
+                    page=page,
+                    ctx=ctx,
+                    account_id=account_id,
+                    mail_url=mail_url,
+                    baseline=baseline,
+                    lease=lease,
+                    mail_client=mail_client,
+                    mail_timeout=mail_timeout,
+                    mail_interval=mail_interval,
+                    cancel_event=cancel_event,
+                    log=log,
                 )
 
-            # Validate harvested cookie via /api/session
-            by_name = {c["name"]: c["value"] for c in harvested}
-            hdr = "; ".join(f"{k}={v}" for k, v in by_name.items())
-            ok, val_msg = await validate_cookies_http("", hdr, lease.proxy_url)
-            core_found = [k for k in ("hatch_sess", "hatch_vml", "hatch_gw", "hatch_native_auth_device", "__Host-hatch_one_tap") if k in by_name]
-            reason = f"提取成功 ({', '.join(core_found)}) | 复检: {val_msg}"
-            return LoginResult(
-                status=AccountStatus.SUCCESS,
-                reason=reason,
-                cookies=harvested,
-                cookie_valid=1 if ok else 0,
-                is_risk_event=False,
-            )
+            shot = await _save_screenshot(page, account_id, "unexpected_after_email")
+            return LoginResult(AccountStatus.UNKNOWN_ERROR, f"提交邮箱后页面异常: {detail}", screenshot_path=shot)
 
     except Exception as exc:
         msg = str(exc)
@@ -567,14 +1325,16 @@ async def login_account_human_assist(
     """Open a visible Chrome window so the user can manually pass verification; auto-harvests cookies on login."""
     account_id = int(account["id"])
     email = str(account["email"])
-    mail_url = str(account["mail_url"])
+    mail_url = str(account.get("mail_url") or "").strip()
+    password = str(account.get("password") or "").strip()
     channel = str(settings.get("browser_channel") or "chrome")
 
     baseline: MailSnapshot | None = None
-    try:
-        baseline = await mail_client.fetch_snapshot(mail_url)
-    except Exception:
-        pass
+    if mail_url:
+        try:
+            baseline = await mail_client.fetch_snapshot(mail_url)
+        except Exception:
+            pass
 
     browser: Browser | None = None
     try:
@@ -592,8 +1352,8 @@ async def login_account_human_assist(
 
             # Convenience: pre-fill email if input is visible
             try:
-                email_loc = page.locator('input[placeholder*="email" i], input[aria-label*="email" i]')
-                if await email_loc.count() > 0:
+                email_loc = page.locator('input[type="email"], input[placeholder*="email" i], input[aria-label*="email" i]')
+                if await email_loc.count() > 0 and await email_loc.first.is_visible():
                     await email_loc.first.fill(email)
             except Exception:
                 pass
@@ -601,6 +1361,7 @@ async def login_account_human_assist(
             loop = asyncio.get_running_loop()
             deadline = loop.time() + max_wait_sec
             last_logged_code = baseline.code if baseline else None
+            password_prefilled = False
 
             while loop.time() < deadline:
                 if page.is_closed():
@@ -629,14 +1390,28 @@ async def login_account_human_assist(
                         reason="人工辅助浏览器已关闭，未提取到 Cookie",
                     )
 
+                # Convenience: auto-prefill password once when password box appears (never logged)
+                if password and not password_prefilled:
+                    try:
+                        pwd_loc = page.locator('input[type="password"]:visible')
+                        if await pwd_loc.count() > 0:
+                            cur_val = await pwd_loc.first.input_value()
+                            if not cur_val:
+                                await pwd_loc.first.fill(password)
+                                password_prefilled = True
+                                await log("info", "[人工辅助] 检测到密码框，已自动预填密码（请核对后继续）")
+                    except Exception:
+                        pass
+
                 # Helpful log if a fresh email code arrives while the user is interacting
-                try:
-                    snap = await mail_client.fetch_snapshot(mail_url)
-                    if snap.code and snap.code != last_logged_code:
-                        last_logged_code = snap.code
-                        await log("success", f"[人工辅助] 检测到 {email} 收到新验证码: {snap.code}")
-                except Exception:
-                    pass
+                if mail_url:
+                    try:
+                        snap = await mail_client.fetch_snapshot(mail_url)
+                        if snap.code and snap.code != last_logged_code:
+                            last_logged_code = snap.code
+                            await log("success", f"[人工辅助] 检测到 {email} 收到新验证码: {snap.code}")
+                    except Exception:
+                        pass
 
                 await asyncio.sleep(2.5)
 

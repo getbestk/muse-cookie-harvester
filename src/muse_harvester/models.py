@@ -12,6 +12,7 @@ class AccountStatus(StrEnum):
     SUCCESS = "success"
     NEED_VERIFY = "need_verify"
     NEED_2FA = "need_2fa"
+    WRONG_PASSWORD = "wrong_password"
     INVALID_OR_BANNED = "invalid_or_banned"
     MAIL_TIMEOUT = "mail_timeout"
     PROXY_ERROR = "proxy_error"
@@ -33,7 +34,8 @@ RETRYABLE_STATUSES = {
 
 class ParsedAccount(BaseModel):
     email: str
-    mail_url: str
+    mail_url: str = ""
+    password: str = ""
     initial_cookies: list[dict[str, Any]] | None = None
     source_file: str = ""
     raw_line: str = ""
@@ -42,7 +44,8 @@ class ParsedAccount(BaseModel):
 class AccountRecord(BaseModel):
     id: int
     email: str
-    mail_url: str
+    mail_url: str = ""
+    password: str = ""
     status: AccountStatus = AccountStatus.PENDING
     reason: str = ""
     source_file: str = ""

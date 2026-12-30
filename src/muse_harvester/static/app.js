@@ -24,6 +24,7 @@ const I18N = {
     "stat.success": "成功提取",
     "stat.verify": "需验证 / 2FA",
     "stat.banned": "失效 / 被封",
+    "stat.wrongPwd": "密码错误",
     "stat.transient": "超时 / 代理异常",
     "card.workers": "任务控制与并发 Worker 状态",
     "card.logs": "实时运行日志",
@@ -60,6 +61,7 @@ const I18N = {
     "filter.all": "全部状态",
     "search.placeholder": "搜索邮箱 / 原因 / 来源文件...",
     "th.email": "邮箱账号",
+    "th.credential": "凭证",
     "th.status": "状态",
     "th.valid": "Cookie 有效性",
     "th.node": "最近节点",
@@ -78,11 +80,16 @@ const I18N = {
     "status.running": "登录中",
     "status.success": "成功",
     "status.need_verify": "需验证",
-    "status.need_2fa": "需2FA/密码",
+    "status.need_2fa": "需2FA",
+    "status.wrong_password": "密码错误",
     "status.invalid_or_banned": "失效/被封",
     "status.mail_timeout": "接码超时",
     "status.proxy_error": "代理异常",
     "status.unknown_error": "未知异常",
+    "cred.hybrid": "密码+接码",
+    "cred.password": "密码",
+    "cred.mail": "接码",
+    "cred.none": "无凭证",
     "set.concurrency": "并发浏览器窗口数 (推荐 2~3，每窗口独立节点)",
     "set.delayMin": "单账号最小随机间隔 (秒)",
     "set.delayMax": "单账号最大随机间隔 (秒)",
@@ -94,6 +101,9 @@ const I18N = {
     "set.nodeCooldown": "单节点风控冷却时长 (秒)",
     "set.globalThreshold": "全局跨节点连续风控熔断阈值 (次)",
     "set.precheck": "登录前预检邮箱，发现 Meta 验证/封禁邮件直接跳过",
+    "set.hybridPref": "混合凭证优先登录方式 (同时含密码 + 接码链接时)",
+    "set.hybridPrefPwd": "优先密码直登（二次校验自动接码）",
+    "set.hybridPrefMail": "优先邮箱接码（无码入口时回退密码）",
     "set.excludeHk": "默认禁用香港 (HK) 节点",
     "set.proxyMode": "代理模式",
     "set.clashPath": "Clash/Mihomo 订阅 YAML 路径 (留空自动探测或使用已上传文件)",
@@ -102,16 +112,24 @@ const I18N = {
     "set.basePort": "Mihomo 本地起始端口",
     "set.customList": "自定义外部代理列表 (custom_list 模式，每行一个：ip:port / ip:port:user:pass / socks5://...)",
     "modal.importTitle": "导入 Muse 账号",
-    "modal.importFiles": "方式 1：选择一个或多个 .txt 文件（支持 邮箱----接码URL 及可选第 3 列旧 Cookie JSON，自动去重）",
-    "modal.importText": "方式 2：直接粘贴文本（每行 邮箱----接码URL）",
+    "modal.importFiles": "方式 1：选择一个或多个 .txt 文件（支持 接码URL / 密码 / 密码+接码URL 及带「账号：/密码：」前缀格式，同邮箱自动合并补全）",
+    "modal.importText": "方式 2：直接粘贴文本（支持 邮箱----接码URL / 邮箱----密码 / 邮箱----密码----接码URL / 邮箱:密码）",
     "modal.importExisting": "如果文件第 3 列已包含旧 Cookie JSON，先直接导入以便批量复检有效性（不勾选则全部设为待重新登录）",
     "msg.noWorkers": "当前无活跃 Worker。点击「开始处理待跑账号」启动并发任务。",
     "msg.validating": "正在批量复检 Cookie...",
     "msg.noAccounts": "暂无账号，请点击上方「导入账号」上传 TXT 文件。",
     "msg.noProxies": "未加载到代理节点，请上传 Clash YAML 或检查设置后重载。",
     "act.assist": "人工辅助",
+    "act.detail": "详情",
     "act.shot": "截图",
     "act.test": "测速",
+    "detail.password": "登录密码（本地脱敏存储，按需查看）",
+    "detail.mailUrl": "接码链接 (Mailbox Link)",
+    "detail.show": "显示",
+    "detail.hide": "隐藏",
+    "detail.copy": "复制",
+    "detail.open": "打开",
+    "detail.copied": "已复制到剪贴板",
     "valid.ok": "有效",
     "valid.bad": "已失效",
     "valid.none": "未复检",
@@ -136,6 +154,7 @@ const I18N = {
     "stat.success": "Harvested",
     "stat.verify": "Verify / 2FA",
     "stat.banned": "Invalid / Banned",
+    "stat.wrongPwd": "Wrong Password",
     "stat.transient": "Timeout / Proxy Err",
     "card.workers": "Batch Control & Concurrent Workers",
     "card.logs": "Live Event Log",
@@ -172,6 +191,7 @@ const I18N = {
     "filter.all": "All Statuses",
     "search.placeholder": "Search email / reason / source file...",
     "th.email": "Email",
+    "th.credential": "Credential",
     "th.status": "Status",
     "th.valid": "Cookie Validity",
     "th.node": "Last Proxy Node",
@@ -190,11 +210,16 @@ const I18N = {
     "status.running": "Running",
     "status.success": "Success",
     "status.need_verify": "Need Verify",
-    "status.need_2fa": "Need 2FA / Pwd",
+    "status.need_2fa": "Need 2FA",
+    "status.wrong_password": "Wrong Password",
     "status.invalid_or_banned": "Invalid / Banned",
     "status.mail_timeout": "Mail Timeout",
     "status.proxy_error": "Proxy Error",
     "status.unknown_error": "Unknown Error",
+    "cred.hybrid": "Pwd + Mail",
+    "cred.password": "Password",
+    "cred.mail": "Mail",
+    "cred.none": "None",
     "set.concurrency": "Concurrent Browser Windows (2-3 recommended, 1 node per worker)",
     "set.delayMin": "Min Random Delay Between Accounts (sec)",
     "set.delayMax": "Max Random Delay Between Accounts (sec)",
@@ -206,6 +231,9 @@ const I18N = {
     "set.nodeCooldown": "Per-Node Cooldown Duration (sec)",
     "set.globalThreshold": "Global Cross-Node Circuit Breaker Threshold",
     "set.precheck": "Pre-check mailbox before login and skip Meta verify/suspension notices",
+    "set.hybridPref": "Hybrid Credential Login Preference (when both password & mail link exist)",
+    "set.hybridPrefPwd": "Password First (auto-OTP on secondary check)",
+    "set.hybridPrefMail": "Mail OTP First (fallback to password if needed)",
     "set.excludeHk": "Disable Hong Kong (HK) nodes by default",
     "set.proxyMode": "Proxy Mode",
     "set.clashPath": "Clash/Mihomo YAML Path (leave blank to auto-detect or use uploaded YAML)",
@@ -214,16 +242,24 @@ const I18N = {
     "set.basePort": "Mihomo Starting Local Port",
     "set.customList": "Custom Proxy List (custom_list mode, one per line: ip:port / ip:port:user:pass / socks5://...)",
     "modal.importTitle": "Import Muse Accounts",
-    "modal.importFiles": "Option 1: Select one or more .txt files (email----mail_url[----cookies_json], auto-deduplicated)",
-    "modal.importText": "Option 2: Paste lines directly (email----mail_url per line)",
+    "modal.importFiles": "Option 1: Select .txt files (mail URL, password, or hybrid + labeled lines; existing emails merge credentials)",
+    "modal.importText": "Option 2: Paste lines directly (email----mail_url / email----password / email----password----mail_url / email:password)",
     "modal.importExisting": "Import existing Cookie JSON from column 3 (if present) for immediate validation instead of re-logging in",
     "msg.noWorkers": "No active workers. Click 'Start Pending Batch' to begin.",
     "msg.validating": "Validating stored cookies...",
     "msg.noAccounts": "No accounts yet. Click 'Import Accounts' above to upload TXT files.",
     "msg.noProxies": "No proxy nodes loaded. Upload a Clash YAML or adjust proxy settings.",
     "act.assist": "Assist",
+    "act.detail": "Details",
     "act.shot": "Shot",
     "act.test": "Test",
+    "detail.password": "Password (stored locally, revealed on demand)",
+    "detail.mailUrl": "Mailbox Link",
+    "detail.show": "Show",
+    "detail.hide": "Hide",
+    "detail.copy": "Copy",
+    "detail.open": "Open",
+    "detail.copied": "Copied to clipboard",
     "valid.ok": "Valid",
     "valid.bad": "Expired",
     "valid.none": "Unchecked",
@@ -304,6 +340,7 @@ function renderStats(stats) {
   document.getElementById("statSuccess").textContent = c.success || 0;
   document.getElementById("statVerify").textContent = (c.need_verify || 0) + (c.need_2fa || 0);
   document.getElementById("statBanned").textContent = c.invalid_or_banned || 0;
+  document.getElementById("statWrongPwd").textContent = c.wrong_password || 0;
   document.getElementById("statTransient").textContent =
     (c.mail_timeout || 0) + (c.proxy_error || 0) + (c.unknown_error || 0);
 }
@@ -429,12 +466,14 @@ function debounceLoadAccounts() {
 function renderAccountsTable() {
   const tbody = document.getElementById("accountsTbody");
   if (!accountsCache.length) {
-    tbody.innerHTML = `<tr><td colspan="9" class="muted" style="text-align:center; padding:24px;">${esc(t("msg.noAccounts"))}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="10" class="muted" style="text-align:center; padding:24px;">${esc(t("msg.noAccounts"))}</td></tr>`;
     return;
   }
   tbody.innerHTML = accountsCache
     .map((a) => {
       const checked = selectedIds.has(a.id) ? "checked" : "";
+      const credType = a.credential_type || (a.has_password && a.has_mail_url ? "hybrid" : a.has_password ? "password" : a.has_mail_url ? "mail" : "none");
+      const credTag = `<span class="cred-tag cred-${esc(credType)}">${esc(t(`cred.${credType}`))}</span>`;
       let validTag = `<span class="muted">-</span>`;
       if (a.has_cookies) {
         if (a.cookie_valid === 1) validTag = `<span class="status-tag status-success">${esc(t("valid.ok"))}</span>`;
@@ -442,6 +481,7 @@ function renderAccountsTable() {
         else validTag = `<span class="status-tag status-pending">${esc(t("valid.none"))}</span>`;
       }
       const actions = [];
+      actions.push(`<button class="sm" onclick="viewAccountDetail(${a.id})">${esc(t("act.detail"))}</button>`);
       if (a.has_cookies) {
         actions.push(`<button class="sm" onclick="viewCookie(${a.id})">Cookie</button>`);
       }
@@ -456,6 +496,7 @@ function renderAccountsTable() {
           <td><input type="checkbox" ${checked} onchange="toggleOne(${a.id}, this.checked)" /></td>
           <td class="mono muted">${a.id}</td>
           <td class="mono">${esc(a.email)}</td>
+          <td>${credTag}</td>
           <td><span class="status-tag status-${esc(a.status)}">${esc(t(`status.${a.status}`) || a.status)}</span></td>
           <td>${validTag}</td>
           <td class="muted">${esc(a.last_proxy_node || "-")}</td>
@@ -603,7 +644,7 @@ async function submitImport() {
       for (const f of files) fd.append("files", f);
       fd.append("import_existing_cookies", importExisting ? "true" : "false");
       const r = await api("/api/accounts/upload", { method: "POST", body: fd });
-      summary.push(`+${r.inserted} (${r.duplicates} dup)`);
+      summary.push(`+${r.inserted}${r.updated ? `, ~${r.updated} upd` : ""} (${r.duplicates} dup)`);
     }
     if (text) {
       const r = await api("/api/accounts/import", {
@@ -611,7 +652,7 @@ async function submitImport() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text, source_name: "pasted.txt", import_existing_cookies: importExisting }),
       });
-      summary.push(`+${r.inserted} (${r.duplicates} dup)`);
+      summary.push(`+${r.inserted}${r.updated ? `, ~${r.updated} upd` : ""} (${r.duplicates} dup)`);
     }
     if (!summary.length) return toast(currentLang === "zh" ? "请选择文件或粘贴文本" : "Select files or paste text");
     closeModal("importModal");
@@ -620,6 +661,93 @@ async function submitImport() {
   } catch (e) {
     toast(e.message);
   }
+}
+
+async function copyText(val) {
+  try {
+    await navigator.clipboard.writeText(val);
+    toast(t("detail.copied"));
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = val;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand("copy");
+      toast(t("detail.copied"));
+    } catch {}
+    document.body.removeChild(ta);
+  }
+}
+
+function toggleDetailPwd() {
+  const inp = document.getElementById("detailPwdInput");
+  const btn = document.getElementById("detailPwdToggle");
+  if (!inp || !btn) return;
+  const hidden = inp.type === "password";
+  inp.type = hidden ? "text" : "password";
+  btn.textContent = hidden ? t("detail.hide") : t("detail.show");
+}
+
+function copyDetailInput(id) {
+  const el = document.getElementById(id);
+  if (el) copyText(el.value);
+}
+
+async function viewAccountDetail(id) {
+  const data = await api(`/api/accounts/${id}/detail`);
+  document.getElementById("previewTitle").textContent = `${t("act.detail")} — ${data.email}`;
+  const blocks = [];
+  blocks.push(`
+    <div class="toolbar" style="margin-bottom:12px;">
+      <span class="cred-tag cred-${esc(data.credential_type)}">${esc(t(`cred.${data.credential_type}`))}</span>
+      <span class="status-tag status-${esc(data.status)}">${esc(t(`status.${data.status}`) || data.status)}</span>
+      <span class="muted">${esc(data.last_proxy_node || "")}</span>
+    </div>
+  `);
+  if (data.reason) {
+    blocks.push(`<div class="field" style="margin-bottom:10px;"><label>${esc(t("th.reason"))}</label><input type="text" readonly value="${esc(data.reason)}" /></div>`);
+  }
+  if (data.has_password) {
+    blocks.push(`
+      <div class="field" style="margin-bottom:10px;">
+        <label>${esc(t("detail.password"))}</label>
+        <div class="toolbar">
+          <input type="password" id="detailPwdInput" readonly class="mono" style="flex:1; min-width:220px;" value="${esc(data.password)}" />
+          <button class="sm" id="detailPwdToggle" onclick="toggleDetailPwd()">${esc(t("detail.show"))}</button>
+          <button class="sm primary" onclick="copyDetailInput('detailPwdInput')">${esc(t("detail.copy"))}</button>
+        </div>
+      </div>
+    `);
+  }
+  if (data.has_mail_url) {
+    blocks.push(`
+      <div class="field" style="margin-bottom:10px;">
+        <label>${esc(t("detail.mailUrl"))}</label>
+        <div class="toolbar">
+          <input type="text" id="detailMailInput" readonly class="mono" style="flex:1; min-width:220px;" value="${esc(data.mail_url)}" />
+          <button class="sm" onclick="copyDetailInput('detailMailInput')">${esc(t("detail.copy"))}</button>
+          <a href="${esc(data.mail_url)}" target="_blank" rel="noopener noreferrer" class="btn sm" style="text-decoration:none;">${esc(t("detail.open"))}</a>
+        </div>
+      </div>
+    `);
+  }
+  if (data.hatch_sess) {
+    blocks.push(`
+      <div class="field" style="margin-bottom:10px;">
+        <label>hatch_sess</label>
+        <textarea rows="2" readonly class="mono">${esc(data.hatch_sess)}</textarea>
+      </div>
+      <div class="field" style="margin-bottom:10px;">
+        <label>Cookie Header (muse2api)</label>
+        <textarea rows="3" readonly class="mono">${esc(data.cookie_header)}</textarea>
+      </div>
+    `);
+  }
+  document.getElementById("previewBody").innerHTML = blocks.join("");
+  document.getElementById("previewModal").classList.add("open");
 }
 
 // Previews
@@ -782,6 +910,7 @@ const SETTING_KEYS = [
   "node_cooldown_sec",
   "global_risk_threshold",
   "skip_suspended_mail_precheck",
+  "hybrid_login_preference",
   "exclude_hk_nodes",
   "proxy_mode",
   "flclash_profile_path",

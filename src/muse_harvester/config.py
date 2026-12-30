@@ -77,6 +77,7 @@ DEFAULT_SETTINGS: dict = {
     "node_cooldown_sec": 600,
     "global_risk_threshold": 4,
     "skip_suspended_mail_precheck": True,
+    "hybrid_login_preference": "password_first",  # password_first | mail_first
     "exclude_hk_nodes": True,
     "mihomo_base_port": 21100,
     "proxy_mode": "flclash_mihomo",  # flclash_mihomo | fixed | custom_list

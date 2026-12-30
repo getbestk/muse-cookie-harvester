@@ -1,7 +1,12 @@
 # Sample Muse Harvester account import file
-# Format: email----mail_api_url[----optional_existing_cookies_json]
-# Blank lines and non-account comments/notes are automatically ignored.
+# Supported formats (blank lines, comments, and trailing tutorial blocks are ignored):
+#   1. Mail-only:    email----mail_url[----optional_cookies_json]
+#   2. Password-only: email----password   (or email:password / email|password)
+#   3. Hybrid:       email----password----mail_url[----optional_cookies_json]
+#   4. Labeled:      账号：email----密码：password----备用验证码网址：https://...
 
 alice@example.com----https://mail.example.com/api/mail/demo-uuid-0001
-bob@example.org----https://mail.example.com/api/mail/demo-uuid-0002
+bob@example.org----DemoPass#2026!
+carol@example.net----DemoPass#2026!----https://mail.example.com/a/carol@example.net
+账号：dave@example.com----密码：DemoPass#2026!----备用验证码网址(仅二次校验备用)：https://mail.example.com/a/dave@example.com
 charlie@example.net----https://mail.example.com/api/mail/demo-uuid-0003----[{"name":"hatch_sess","value":"demo_session_token","domain":".muse.ai","path":"/"}]

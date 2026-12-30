@@ -1,0 +1,3 @@
+# Separate Email Challenges from External 2FA and Cap OTP Resend at One Retry
+
+Any two-step prompt that accepts an emailed verification code—directly or via `Try another way`—is treated as an **Email Challenge** and resolved automatically when a **Mailbox Link** is present, reserving `need_2fa` strictly for **External 2FA** (prompts with no email option) and `need_verify` (non-risk) for Accounts missing a Mailbox Link. This keeps `need_2fa` actionable without poisoning Risk Event counters, while capping rejected/expired OTP recovery at a single `Resend code` retry with a refreshed baseline avoids infinite resend loops and platform rate limits.

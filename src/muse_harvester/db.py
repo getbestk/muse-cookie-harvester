@@ -62,7 +62,8 @@ class Database:
             CREATE TABLE IF NOT EXISTS accounts (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 email TEXT NOT NULL UNIQUE COLLATE NOCASE,
-                mail_url TEXT NOT NULL,
+                mail_url TEXT NOT NULL DEFAULT '',
+                password TEXT NOT NULL DEFAULT '',
                 status TEXT NOT NULL DEFAULT 'pending',
                 reason TEXT NOT NULL DEFAULT '',
                 source_file TEXT NOT NULL DEFAULT '',
@@ -107,6 +108,12 @@ class Database:
             );
             """
         )
+
+        # Smoothly migrate older SQLite schemas missing the `password` column
+        async with self._conn.execute("PRAGMA table_info(accounts)") as cur:
+            cols = {row["name"] for row in await cur.fetchall()}
+        if "password" not in cols:
+            await self._conn.execute("ALTER TABLE accounts ADD COLUMN password TEXT NOT NULL DEFAULT ''")
 
         # Reset any stale 'running' rows from an abrupt crash back to 'pending'
         await self._conn.execute(
@@ -164,6 +171,7 @@ class Database:
     ) -> dict[str, int]:
         now = utc_now()
         inserted = 0
+        updated = 0
         duplicates = 0
         for acc in parsed:
             cookies_json = ""
@@ -177,31 +185,100 @@ class Database:
                     status = AccountStatus.SUCCESS.value
                     reason = "从文件导入已有 Cookie（建议复检有效性）"
 
-            cur = await self.conn.execute(
-                """
-                INSERT OR IGNORE INTO accounts
-                (email, mail_url, status, reason, source_file, cookies_json, hatch_sess, cookie_header, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    acc.email,
-                    acc.mail_url,
-                    status,
-                    reason,
-                    acc.source_file,
-                    cookies_json,
-                    hatch_sess,
-                    cookie_header,
-                    now,
-                    now,
-                ),
-            )
-            if cur.rowcount > 0:
+            async with self.conn.execute(
+                "SELECT id, mail_url, password, status, hatch_sess FROM accounts WHERE email = ?",
+                (acc.email,),
+            ) as cur:
+                existing = await cur.fetchone()
+
+            if existing is None:
+                await self.conn.execute(
+                    """
+                    INSERT INTO accounts
+                    (email, mail_url, password, status, reason, source_file, cookies_json, hatch_sess, cookie_header, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        acc.email,
+                        acc.mail_url,
+                        acc.password,
+                        status,
+                        reason,
+                        acc.source_file,
+                        cookies_json,
+                        hatch_sess,
+                        cookie_header,
+                        now,
+                        now,
+                    ),
+                )
                 inserted += 1
-            else:
+                continue
+
+            # Smart merge on duplicate email: preserve existing non-empty credentials,
+            # fill/update with newly supplied non-empty fields.
+            old_mail = str(existing["mail_url"] or "")
+            old_pwd = str(existing["password"] or "")
+            old_status = str(existing["status"] or "")
+            new_mail = acc.mail_url or old_mail
+            new_pwd = acc.password or old_pwd
+            creds_changed = (new_mail != old_mail) or (new_pwd != old_pwd)
+            cookies_added = bool(hatch_sess and not existing["hatch_sess"])
+
+            if not creds_changed and not cookies_added:
                 duplicates += 1
+                continue
+
+            next_status = old_status
+            next_reason: str | None = None
+            if cookies_added:
+                next_status = AccountStatus.SUCCESS.value
+                next_reason = reason
+            elif creds_changed and old_status not in (AccountStatus.SUCCESS.value, AccountStatus.RUNNING.value):
+                next_status = AccountStatus.PENDING.value
+                next_reason = ""
+
+            if cookies_added:
+                await self.conn.execute(
+                    """
+                    UPDATE accounts
+                    SET mail_url = ?, password = ?, status = ?, reason = ?,
+                        cookies_json = ?, hatch_sess = ?, cookie_header = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        new_mail,
+                        new_pwd,
+                        next_status,
+                        next_reason,
+                        cookies_json,
+                        hatch_sess,
+                        cookie_header,
+                        now,
+                        existing["id"],
+                    ),
+                )
+            elif next_reason is not None:
+                await self.conn.execute(
+                    """
+                    UPDATE accounts
+                    SET mail_url = ?, password = ?, status = ?, reason = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (new_mail, new_pwd, next_status, next_reason, now, existing["id"]),
+                )
+            else:
+                await self.conn.execute(
+                    """
+                    UPDATE accounts
+                    SET mail_url = ?, password = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (new_mail, new_pwd, now, existing["id"]),
+                )
+            updated += 1
         await self.conn.commit()
-        return {"inserted": inserted, "duplicates": duplicates}
+        return {"inserted": inserted, "updated": updated, "duplicates": duplicates}
 
     async def list_accounts(
         self,

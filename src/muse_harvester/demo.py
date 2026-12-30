@@ -25,14 +25,14 @@ DEMO_NODES = [
 ]
 
 DEMO_ACCOUNTS = [
-    ("alice.demo@example.com", "https://mail.example.com/api/mail/demo-0001", "batch_01.txt"),
-    ("bob.demo@example.org", "https://mail.example.com/api/mail/demo-0002", "batch_01.txt"),
-    ("carol.demo@example.net", "https://mail.example.com/api/mail/demo-0003", "batch_01.txt"),
-    ("dave.demo@example.com", "https://mail.example.com/api/mail/demo-0004", "batch_01.txt"),
-    ("erin.demo@example.org", "https://mail.example.com/api/mail/demo-0005", "batch_02.txt"),
-    ("frank.demo@example.net", "https://mail.example.com/api/mail/demo-0006", "batch_02.txt"),
-    ("grace.demo@example.com", "https://mail.example.com/api/mail/demo-0007", "batch_02.txt"),
-    ("henry.demo@example.org", "https://mail.example.com/api/mail/demo-0008", "batch_02.txt"),
+    ("alice.demo@example.com", "https://mail.example.com/a/alice.demo@example.com", "DemoPass#1001!", "batch_01.txt"),
+    ("bob.demo@example.org", "https://mail.example.com/api/mail/demo-0002", "", "batch_01.txt"),
+    ("carol.demo@example.net", "https://mail.example.com/api/mail/demo-0003", "", "batch_01.txt"),
+    ("dave.demo@example.com", "", "DemoPass#1004!", "batch_01.txt"),
+    ("erin.demo@example.org", "https://mail.example.com/a/erin.demo@example.org", "DemoPass#1005!", "batch_02.txt"),
+    ("frank.demo@example.net", "https://mail.example.com/api/mail/demo-0006", "", "batch_02.txt"),
+    ("grace.demo@example.com", "", "DemoPass#1007!", "batch_02.txt"),
+    ("henry.demo@example.org", "https://mail.example.com/a/henry.demo@example.org", "DemoPass#1008!", "batch_02.txt"),
 ]
 
 # Minimal valid 1x1 dark PNG fallback; replaced by nicer generated placeholder PNG if possible
@@ -67,8 +67,8 @@ async def seed_demo_database(db: Database) -> None:
     )
 
     parsed = [
-        ParsedAccount(email=email, mail_url=url, source_file=src)
-        for email, url, src in DEMO_ACCOUNTS
+        ParsedAccount(email=email, mail_url=url, password=pwd, source_file=src)
+        for email, url, pwd, src in DEMO_ACCOUNTS
     ]
     await db.import_accounts(parsed)
     rows = await db.list_accounts()
@@ -204,21 +204,40 @@ class DemoBatchOrchestrator(BatchOrchestrator):
                 self.event_bus.publish("account_updated", {"id": account_id, "status": AccountStatus.NEED_VERIFY.value})
                 return
 
-            ws.message = "已提交邮箱，轮询接码接口等待 6 位验证码..."
-            ws.updated_at = utc_now()
-            await self._emit_log(ws.message, level="info", account_email=email, proxy_node=lease.name)
-            self._broadcast_state()
-            await asyncio.sleep(random.uniform(1.4, 2.2))
+            has_pwd = bool(str(acc.get("password") or "").strip())
+            has_mail = bool(str(acc.get("mail_url") or "").strip())
+            pref = str(settings.get("hybrid_login_preference") or "password_first")
+            if has_pwd and (not has_mail or pref == "password_first"):
+                ws.message = "已提交邮箱，点击 Enter password instead 切至密码直登..."
+                ws.updated_at = utc_now()
+                await self._emit_log(ws.message, level="info", account_email=email, proxy_node=lease.name)
+                self._broadcast_state()
+                await asyncio.sleep(random.uniform(1.2, 1.8))
 
-            if self._stop_event.is_set():
-                return
+                if self._stop_event.is_set():
+                    return
 
-            code = f"{random.randint(100000, 999999)}"
-            ws.message = f"收到新验证码 {code}，正在填入并等待会话回跳..."
-            ws.updated_at = utc_now()
-            await self._emit_log(ws.message, level="info", account_email=email, proxy_node=lease.name)
-            self._broadcast_state()
-            await asyncio.sleep(random.uniform(1.3, 2.0))
+                ws.message = "已提交密码，等待 muse.ai 会话回跳并提取 Cookie..."
+                ws.updated_at = utc_now()
+                await self._emit_log(ws.message, level="info", account_email=email, proxy_node=lease.name)
+                self._broadcast_state()
+                await asyncio.sleep(random.uniform(1.2, 1.8))
+            else:
+                ws.message = "已提交邮箱，轮询接码接口等待 6 位验证码..."
+                ws.updated_at = utc_now()
+                await self._emit_log(ws.message, level="info", account_email=email, proxy_node=lease.name)
+                self._broadcast_state()
+                await asyncio.sleep(random.uniform(1.4, 2.2))
+
+                if self._stop_event.is_set():
+                    return
+
+                code = f"{random.randint(100000, 999999)}"
+                ws.message = f"收到新验证码 {code}，正在填入并等待会话回跳..."
+                ws.updated_at = utc_now()
+                await self._emit_log(ws.message, level="info", account_email=email, proxy_node=lease.name)
+                self._broadcast_state()
+                await asyncio.sleep(random.uniform(1.3, 2.0))
 
             vm_hex = f"{random.randint(0x10000000, 0xFFFFFFFF):08x}"
             prefix = email.split("@")[0].replace(".", "_")

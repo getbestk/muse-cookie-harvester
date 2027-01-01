@@ -44,6 +44,10 @@ VERIFY_TEXT_HINTS = (
     "we need to verify",
     "action needed",
     "human verification",
+    "人間であることを確認",
+    "确认你是真人",
+    "确认您是真人",
+    "確認你是真人",
 )
 
 ADD_CARD_HINTS = (
@@ -161,15 +165,24 @@ PASSWORD_SWITCH_SELECTORS = (
 )
 
 OTP_SWITCH_SELECTORS = (
-    'button:has-text("Try another way")',
-    'a:has-text("Try another way")',
-    'button:has-text("Email code")',
-    'button:has-text("Send code")',
-    'button:has-text("Log in with code")',
-    'a:has-text("Log in with code")',
+    'button:has-text("Use a code instead")',
+    'a:has-text("Use a code instead")',
+    'button:has-text("Use code instead")',
+    'a:has-text("Use code instead")',
     'button:has-text("Enter code instead")',
     'a:has-text("Enter code instead")',
+    'button:has-text("Log in with a code")',
+    'a:has-text("Log in with a code")',
+    'button:has-text("Log in with code")',
+    'a:has-text("Log in with code")',
+    'button:has-text("Email code")',
+    'button:has-text("Email a code")',
+    'button:has-text("Send code")',
+    'button:has-text("Send a code")',
+    'button:has-text("Get a code")',
     'button:has-text("Use a code")',
+    'button:has-text("Try another way")',
+    'a:has-text("Try another way")',
 )
 
 TWO_FA_TRY_ANOTHER_SELECTORS = (
@@ -502,12 +515,65 @@ async def _detect_otp_invalid_error(page: Page) -> str | None:
     return None
 
 
+def evaluate_session_payload(data: Any) -> tuple[bool, str, str]:
+    """Evaluate `GET https://muse.ai/api/session` JSON payload.
+
+    Returns `(is_valid, reason_message, kind)` where `kind` is one of:
+    `valid`, `checkpoint_required`, `vm_disabled`, `unavailable`.
+    """
+    if not isinstance(data, dict):
+        return True, "有效 (HTTP 200)", "valid"
+
+    status_str = str(data.get("status") or "").strip().lower()
+    vm_id = str(data.get("vm_id") or "").strip()
+    vm_state = str(data.get("vm_state") or "").strip().upper()
+    endpoint_url = str(data.get("endpoint_url") or "").strip()
+    issue = data.get("vm_resolution_issue")
+    lookup_failure = str(issue.get("lookupFailure") or "").strip() if isinstance(issue, dict) else ""
+
+    if lookup_failure and "checkpoint" in lookup_failure.lower():
+        return (
+            False,
+            f"需过 Meta 检查点 (status={status_str or 'unavailable'}, lookupFailure={lookup_failure})",
+            "checkpoint_required",
+        )
+
+    if vm_state == "DISABLED":
+        suffix = f", vm={vm_id[:8]}" if vm_id else ""
+        return (
+            False,
+            f"云端工作区已禁用 (vm_state=DISABLED{suffix})",
+            "vm_disabled",
+        )
+
+    if status_str == "unavailable" or (status_str and status_str not in ("assigned", "ok", "ready") and not vm_id and not endpoint_url):
+        extra = f", lookupFailure={lookup_failure}" if lookup_failure else ""
+        return (
+            False,
+            f"工作区不可用 (status={status_str}{extra})",
+            "unavailable",
+        )
+
+    label = status_str or "ok"
+    return True, f"有效 (status={label}{', vm=' + vm_id[:8] if vm_id else ''})", "valid"
+
+
 async def validate_cookies_http(
     cookies_json: str,
     cookie_header: str,
     proxy_url: str,
 ) -> tuple[bool, str]:
     """Validate stored Muse cookies via `GET https://muse.ai/api/session`."""
+    ok, msg, _kind = await _validate_cookies_http_detailed(cookies_json, cookie_header, proxy_url)
+    return ok, msg
+
+
+async def _validate_cookies_http_detailed(
+    cookies_json: str,
+    cookie_header: str,
+    proxy_url: str,
+) -> tuple[bool, str, str]:
+    """Validate stored Muse cookies via `GET https://muse.ai/api/session`, returning `(ok, msg, kind)`."""
     header = cookie_header.strip()
     if not header and cookies_json:
         try:
@@ -517,7 +583,7 @@ async def validate_cookies_http(
         except Exception:
             pass
     if not header or "hatch_sess=" not in header:
-        return False, "缺少 hatch_sess"
+        return False, "缺少 hatch_sess", "missing_sess"
 
     try:
         async with httpx.AsyncClient(
@@ -540,35 +606,126 @@ async def validate_cookies_http(
             if resp.status_code == 200:
                 try:
                     data = resp.json()
-                    status_str = data.get("status") or "ok"
-                    vm_id = data.get("vm_id") or ""
-                    return True, f"有效 (status={status_str}{', vm=' + vm_id[:8] if vm_id else ''})"
                 except Exception:
-                    return True, "有效 (HTTP 200)"
+                    return True, "有效 (HTTP 200)", "valid"
+                return evaluate_session_payload(data)
             if resp.status_code in (401, 403):
-                return False, f"已失效 (HTTP {resp.status_code})"
-            return False, f"校验异常 (HTTP {resp.status_code})"
+                return False, f"已失效 (HTTP {resp.status_code})", "http_auth_error"
+            return False, f"校验异常 (HTTP {resp.status_code})", "http_error"
     except Exception as exc:
-        return False, f"校验网络错误: {str(exc)[:100]}"
+        return False, f"校验网络错误: {str(exc)[:100]}", "network_error"
 
 
 async def _settle_and_validate_cookies(
     page: Page,
     ctx: BrowserContext,
+    account_id: int,
     lease: ProxyLease,
     initial_cookies: list[dict[str, Any]],
 ) -> LoginResult:
+    """Wait for post-login redirects (`bootstrap` / `cvm_gate` / `auth.meta.com`) to finish, then validate `/api/session`."""
     cookies = initial_cookies
-    for _ in range(7):
+    for tick in range(12):
         names = {c.get("name") for c in cookies}
-        if "hatch_vml" in names and "hatch_gw" in names:
+        url_low = (page.url or "").lower()
+        try:
+            title_low = (await page.title() or "").lower()
+        except Exception:
+            title_low = ""
+        try:
+            body_head = (
+                await page.evaluate("() => (document.body ? document.body.innerText : '').slice(0, 160).toLowerCase()")
+            ) or ""
+        except Exception:
+            body_head = ""
+
+        # Stop immediately if Meta redirected to a checkpoint / auth gate or wiped hatch_sess
+        if not _has_hatch_sess(cookies):
             break
+        if any(k in url_low for k in ("checkpoint", "challenge", "captcha", "blocked")):
+            break
+
+        is_redirecting = (
+            "redirecting" in body_head
+            or "logging in" in body_head
+            or "loading " in title_low
+            or "auth.meta.com" in url_low
+            or "cvm_gate" in url_low
+        )
+        has_checkpoint_cookie = any("checkpoint" in str(n or "").lower() for n in names)
+        has_one_tap = "__Host-hatch_one_tap" in names
+
+        # Only finish settling early if we have one_tap + core cookies and are no longer redirecting
+        if not is_redirecting and not has_checkpoint_cookie and has_one_tap:
+            if ("hatch_vml" in names and "hatch_gw" in names) or tick >= 4:
+                break
+
         await page.wait_for_timeout(1000)
         cookies = await _extract_muse_cookies(ctx)
 
+    cur_state, cur_detail = await _detect_page_state(page)
+    cookie_names = [str(c.get("name") or "") for c in cookies]
+    has_checkpoint_cookie = any("checkpoint" in n.lower() for n in cookie_names)
+
+    if not _has_hatch_sess(cookies) or cur_state == "verify":
+        shot = await _save_screenshot(page, account_id, "post_login_checkpoint")
+        if cur_state == "verify" or has_checkpoint_cookie:
+            return LoginResult(
+                status=AccountStatus.NEED_VERIFY,
+                reason=f"登录后触发 Meta Checkpoint 验证 ({cur_detail})",
+                screenshot_path=shot,
+                is_risk_event=True,
+            )
+        if cur_state == "2fa":
+            return LoginResult(
+                status=AccountStatus.NEED_2FA,
+                reason=cur_detail,
+                screenshot_path=shot,
+                is_risk_event=False,
+            )
+        if cur_state == "banned":
+            return LoginResult(
+                status=AccountStatus.INVALID_OR_BANNED,
+                reason=cur_detail,
+                screenshot_path=shot,
+                is_risk_event=False,
+            )
+        return LoginResult(
+            status=AccountStatus.UNKNOWN_ERROR,
+            reason=f"登录后 hatch_sess 被清除 ({cur_detail})",
+            screenshot_path=shot,
+            is_risk_event=False,
+        )
+
     by_name = {c["name"]: c["value"] for c in cookies}
     hdr = "; ".join(f"{k}={v}" for k, v in by_name.items())
-    ok, val_msg = await validate_cookies_http("", hdr, lease.proxy_url)
+    ok, val_msg, val_kind = await _validate_cookies_http_detailed("", hdr, lease.proxy_url)
+
+    if val_kind == "checkpoint_required" or (not ok and has_checkpoint_cookie):
+        shot = await _save_screenshot(page, account_id, "post_login_checkpoint")
+        return LoginResult(
+            status=AccountStatus.NEED_VERIFY,
+            reason=f"登录后被 Muse 检查点拦截: {val_msg}",
+            screenshot_path=shot,
+            is_risk_event=True,
+        )
+    if val_kind == "vm_disabled":
+        shot = await _save_screenshot(page, account_id, "vm_disabled")
+        return LoginResult(
+            status=AccountStatus.INVALID_OR_BANNED,
+            reason=f"账号云端工作区已被官方停用: {val_msg}",
+            screenshot_path=shot,
+            is_risk_event=False,
+        )
+    if val_kind == "unavailable":
+        shot = await _save_screenshot(page, account_id, "session_unavailable")
+        return LoginResult(
+            status=AccountStatus.NEED_VERIFY,
+            reason=f"登录后工作区不可用: {val_msg}",
+            screenshot_path=shot,
+            is_risk_event=True,
+        )
+
     core_found = [
         k
         for k in ("hatch_sess", "hatch_vml", "hatch_gw", "hatch_native_auth_device", "__Host-hatch_one_tap")
@@ -779,7 +936,7 @@ async def _complete_otp_login(
 
             cookies = await _extract_muse_cookies(ctx)
             if _has_hatch_sess(cookies):
-                return await _settle_and_validate_cookies(page, ctx, lease, cookies)
+                return await _settle_and_validate_cookies(page, ctx, account_id, lease, cookies)
 
             invalid_err = await _detect_otp_invalid_error(page)
             if invalid_err:
@@ -896,7 +1053,7 @@ async def _complete_password_login(
 
         cookies = await _extract_muse_cookies(ctx)
         if _has_hatch_sess(cookies):
-            return await _settle_and_validate_cookies(page, ctx, lease, cookies)
+            return await _settle_and_validate_cookies(page, ctx, account_id, lease, cookies)
 
         cur_state, cur_detail = await _detect_page_state(page)
         if cur_state == "wrong_password":
@@ -1089,7 +1246,10 @@ async def login_account_auto(
             )
             page = await ctx.new_page()
 
-            await log("info", f"通过节点 [{lease.name}] 打开 muse.ai")
+            mode_hint = ""
+            if password and mail_url:
+                mode_hint = f" (混合策略: {'优先接码' if hybrid_pref == 'mail_first' else '优先密码'})"
+            await log("info", f"通过节点 [{lease.name}] 打开 muse.ai{mode_hint}")
             await page.goto(DEFAULT_MUSE_URL, wait_until="domcontentloaded", timeout=35000)
             await page.wait_for_timeout(random.randint(2200, 3800))
 
@@ -1162,7 +1322,7 @@ async def login_account_auto(
             if state == "logged_in":
                 cookies = await _extract_muse_cookies(ctx)
                 if _has_hatch_sess(cookies):
-                    return await _settle_and_validate_cookies(page, ctx, lease, cookies)
+                    return await _settle_and_validate_cookies(page, ctx, account_id, lease, cookies)
 
             if state == "verify":
                 shot = await _save_screenshot(page, account_id, "verify")
@@ -1372,18 +1532,27 @@ async def login_account_human_assist(
 
                 try:
                     cookies = await _extract_muse_cookies(ctx)
-                    if _has_hatch_sess(cookies):
+                    url_low = (page.url or "").lower()
+                    if _has_hatch_sess(cookies) and "checkpoint" not in url_low and "auth.meta.com" not in url_low:
                         await page.wait_for_timeout(3000)
                         cookies = await _extract_muse_cookies(ctx)
-                        by_name = {c["name"]: c["value"] for c in cookies}
-                        hdr = "; ".join(f"{k}={v}" for k, v in by_name.items())
-                        ok, val_msg = await validate_cookies_http("", hdr, lease.proxy_url)
-                        return LoginResult(
-                            status=AccountStatus.SUCCESS,
-                            reason=f"人工辅助登录成功 | 复检: {val_msg}",
-                            cookies=cookies,
-                            cookie_valid=1 if ok else 0,
-                        )
+                        if _has_hatch_sess(cookies):
+                            by_name = {c["name"]: c["value"] for c in cookies}
+                            hdr = "; ".join(f"{k}={v}" for k, v in by_name.items())
+                            ok, val_msg, val_kind = await _validate_cookies_http_detailed("", hdr, lease.proxy_url)
+                            if ok:
+                                return LoginResult(
+                                    status=AccountStatus.SUCCESS,
+                                    reason=f"人工辅助登录成功 | 复检: {val_msg}",
+                                    cookies=cookies,
+                                    cookie_valid=1,
+                                )
+                            if val_kind == "vm_disabled":
+                                return LoginResult(
+                                    status=AccountStatus.INVALID_OR_BANNED,
+                                    reason=f"人工辅助检测账号工作区已停用: {val_msg}",
+                                )
+                            # Otherwise (e.g. checkpoint_required / unavailable), keep browser open so user can finish checkpoint!
                 except Exception:
                     return LoginResult(
                         status=AccountStatus.NEED_VERIFY,

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Muse Cookie Harvester</title>
-  <link rel="stylesheet" href="/static/style.css" />
+  <link rel="stylesheet" href="/static/style.css?v=2" />
 </head>
 <body>
   <header>
@@ -75,6 +75,10 @@
         <div class="card-header">
           <h2 class="card-title" data-i18n="card.workers">任务控制与并发 Worker 状态</h2>
           <div class="toolbar">
+            <select id="quickHybridPref" onchange="quickSwitchHybridPref(this.value)" title="Hybrid Login Strategy">
+              <option value="password_first" data-i18n="quick.pwdFirst">策略：优先密码</option>
+              <option value="mail_first" data-i18n="quick.mailFirst">策略：优先接码</option>
+            </select>
             <button class="primary" id="btnStart" onclick="startBatch()" data-i18n="btn.start">▶ 开始处理待跑账号</button>
             <button class="warn" id="btnPause" onclick="pauseBatch()" style="display:none;" data-i18n="btn.pause">⏸ 暂停</button>
             <button class="success" id="btnResume" onclick="resumeBatch()" style="display:none;" data-i18n="btn.resume">▶ 继续</button>
@@ -110,6 +114,7 @@
             <button class="sm" onclick="retryByStatus(['mail_timeout','proxy_error','unknown_error'])" data-i18n="btn.retryTransient">🔁 重试超时与网络异常</button>
             <button class="sm" onclick="retrySelected()" data-i18n="btn.retrySelected">🔁 重置所选</button>
             <button class="sm primary" onclick="startSelected()" data-i18n="btn.runSelected">▶ 仅运行所选</button>
+            <button class="sm success" onclick="exportSelectedFromAccounts()" data-i18n="btn.exportSelected">⬇ 导出所选</button>
             <button class="sm danger" onclick="deleteSelected()" data-i18n="btn.deleteSelected">🗑 删除所选</button>
           </div>
         </div>
@@ -186,7 +191,20 @@
     <section id="tab-export" class="tab-panel">
       <div class="card">
         <div class="card-header">
-          <h2 class="card-title" data-i18n="card.exportLocal">本地多格式导出</h2>
+          <div>
+            <h2 class="card-title" data-i18n="card.exportLocal">本地多格式导出</h2>
+            <div id="exportScopeMeta" class="muted" style="font-size:12px; margin-top:4px;"></div>
+          </div>
+          <div class="toolbar">
+            <select id="exportScope" onchange="updateExportSummary()">
+              <option value="all" data-i18n="exp.scopeAll">导出/推送范围：全部符合条件</option>
+              <option value="selected" data-i18n="exp.scopeSelected">导出/推送范围：仅所选勾选账号</option>
+            </select>
+            <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; cursor:pointer; color:var(--text);">
+              <input type="checkbox" id="exportValidOnly" checked onchange="updateExportSummary()" />
+              <span data-i18n="exp.validOnly">仅成功且 Cookie 有效</span>
+            </label>
+          </div>
         </div>
         <div class="toolbar" style="gap:12px;">
           <button class="primary" onclick="downloadExport('muse2api_txt')" data-i18n="btn.expM2a">⬇ 导出 muse2api 批量格式 (email | hatch_sess=...)</button>
@@ -211,9 +229,36 @@
           </div>
         </div>
         <div class="toolbar">
-          <button class="success" onclick="pushToMuse2Api()" data-i18n="btn.pushM2a">🚀 推送全部成功账号至 muse2api</button>
+          <button class="success" id="btnPushM2a" onclick="pushToMuse2Api()" data-i18n="btn.pushM2a">🚀 推送成功且有效账号至 muse2api</button>
         </div>
         <pre id="pushResult" class="log-box" style="margin-top:12px; height:160px; display:none;"></pre>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title" data-i18n="card.exportPick">勾选要导出/推送的账号（与账号列表勾选同步）</h2>
+          <div class="toolbar">
+            <button class="sm" onclick="selectValidExportAccounts()" data-i18n="btn.selectValid">☑ 全选成功且有效</button>
+            <button class="sm" onclick="clearExportSelection()" data-i18n="btn.clearSelect">☐ 清空勾选</button>
+            <button class="sm" onclick="loadExportAccounts()" data-i18n="btn.refresh">刷新</button>
+          </div>
+        </div>
+        <div style="overflow-x:auto; max-height:380px; overflow-y:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:32px;"><input type="checkbox" id="chkAllExport" onchange="toggleSelectAllExport(this.checked)" /></th>
+                <th>ID</th>
+                <th data-i18n="th.email">邮箱账号</th>
+                <th data-i18n="th.credential">凭证</th>
+                <th data-i18n="th.status">状态</th>
+                <th data-i18n="th.valid">Cookie 有效性</th>
+                <th data-i18n="th.reason">详情 / 失败原因</th>
+              </tr>
+            </thead>
+            <tbody id="exportAccountsTbody"></tbody>
+          </table>
+        </div>
       </div>
     </section>
 
@@ -359,6 +404,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=3"></script>
 </body>
 </html>

@@ -87,6 +87,7 @@ class PushMuse2ApiRequest(BaseModel):
     account_ids: list[int] | None = None
     gateway_url: str | None = None
     admin_key: str | None = None
+    valid_only: bool = True
 
 
 class ProxyToggleRequest(BaseModel):

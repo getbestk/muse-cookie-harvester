@@ -1,5 +1,6 @@
 let currentSettings = {};
 let accountsCache = [];
+let exportAccountsCache = [];
 let lastOrchestrator = null;
 let lastProxySummary = null;
 let selectedIds = new Set();
@@ -31,6 +32,7 @@ const I18N = {
     "card.proxies": "多节点 Mihomo Sidecar 代理池",
     "card.exportLocal": "本地多格式导出",
     "card.pushM2a": "一键推送至 muse2api 账号池 (Admin API)",
+    "card.exportPick": "勾选要导出/推送的账号（与账号列表勾选同步）",
     "card.settings": "并发、防风控与代理设置",
     "btn.start": "▶ 开始处理待跑账号",
     "btn.pause": "⏸ 暂停",
@@ -43,7 +45,10 @@ const I18N = {
     "btn.retryTransient": "🔁 重试超时与网络异常",
     "btn.retrySelected": "🔁 重置所选",
     "btn.runSelected": "▶ 仅运行所选",
+    "btn.exportSelected": "⬇ 导出所选",
     "btn.deleteSelected": "🗑 删除所选",
+    "btn.selectValid": "☑ 全选成功且有效",
+    "btn.clearSelect": "☐ 清空勾选",
     "btn.clear": "清屏",
     "btn.uploadYaml": "📄 上传 Clash YAML",
     "btn.downloadMihomo": "⬇ 一键下载 Mihomo",
@@ -54,7 +59,11 @@ const I18N = {
     "btn.expJson": "⬇ 导出完整 JSON (含 raw_cookies)",
     "btn.expHeader": "⬇ 导出 Cookie Header (email----cookie)",
     "btn.expFailed": "⬇ 导出异常/失败清单",
-    "btn.pushM2a": "🚀 推送全部成功账号至 muse2api",
+    "btn.pushM2a": "🚀 推送成功且有效账号至 muse2api",
+    "btn.pushM2aSelected": "🚀 推送所选账号至 muse2api",
+    "exp.scopeAll": "导出/推送范围：全部符合条件",
+    "exp.scopeSelected": "导出/推送范围：仅所选勾选账号",
+    "exp.validOnly": "仅成功且 Cookie 有效",
     "btn.save": "💾 保存设置",
     "btn.cancel": "取消",
     "btn.confirmImport": "确认导入",
@@ -104,6 +113,8 @@ const I18N = {
     "set.hybridPref": "混合凭证优先登录方式 (同时含密码 + 接码链接时)",
     "set.hybridPrefPwd": "优先密码直登（二次校验自动接码）",
     "set.hybridPrefMail": "优先邮箱接码（无码入口时回退密码）",
+    "quick.pwdFirst": "策略：优先密码",
+    "quick.mailFirst": "策略：优先接码",
     "set.excludeHk": "默认禁用香港 (HK) 节点",
     "set.proxyMode": "代理模式",
     "set.clashPath": "Clash/Mihomo 订阅 YAML 路径 (留空自动探测或使用已上传文件)",
@@ -161,6 +172,7 @@ const I18N = {
     "card.proxies": "Multi-Node Mihomo Sidecar Proxy Pool",
     "card.exportLocal": "Local Multi-Format Export",
     "card.pushM2a": "Push to muse2api Pool (Admin API)",
+    "card.exportPick": "Select Accounts to Export / Push (synced with Accounts tab)",
     "card.settings": "Concurrency, Anti-Risk & Proxy Settings",
     "btn.start": "▶ Start Pending Batch",
     "btn.pause": "⏸ Pause",
@@ -173,7 +185,10 @@ const I18N = {
     "btn.retryTransient": "🔁 Retry Timeouts & Proxy Errors",
     "btn.retrySelected": "🔁 Reset Selected",
     "btn.runSelected": "▶ Run Selected",
+    "btn.exportSelected": "⬇ Export Selected",
     "btn.deleteSelected": "🗑 Delete Selected",
+    "btn.selectValid": "☑ Select Valid Only",
+    "btn.clearSelect": "☐ Clear Selection",
     "btn.clear": "Clear",
     "btn.uploadYaml": "📄 Upload Clash YAML",
     "btn.downloadMihomo": "⬇ Download Mihomo",
@@ -184,7 +199,11 @@ const I18N = {
     "btn.expJson": "⬇ Export Full JSON (with raw_cookies)",
     "btn.expHeader": "⬇ Export Cookie Header (email----cookie)",
     "btn.expFailed": "⬇ Export Failed Accounts List",
-    "btn.pushM2a": "🚀 Push All Harvested Accounts to muse2api",
+    "btn.pushM2a": "🚀 Push Valid Harvested Accounts to muse2api",
+    "btn.pushM2aSelected": "🚀 Push Selected Accounts to muse2api",
+    "exp.scopeAll": "Scope: All Matching Accounts",
+    "exp.scopeSelected": "Scope: Checked Accounts Only",
+    "exp.validOnly": "Success & Valid Cookies Only",
     "btn.save": "💾 Save Settings",
     "btn.cancel": "Cancel",
     "btn.confirmImport": "Import",
@@ -234,6 +253,8 @@ const I18N = {
     "set.hybridPref": "Hybrid Credential Login Preference (when both password & mail link exist)",
     "set.hybridPrefPwd": "Password First (auto-OTP on secondary check)",
     "set.hybridPrefMail": "Mail OTP First (fallback to password if needed)",
+    "quick.pwdFirst": "Mode: Password First",
+    "quick.mailFirst": "Mode: Mail OTP First",
     "set.excludeHk": "Disable Hong Kong (HK) nodes by default",
     "set.proxyMode": "Proxy Mode",
     "set.clashPath": "Clash/Mihomo YAML Path (leave blank to auto-detect or use uploaded YAML)",
@@ -288,6 +309,8 @@ function applyI18n() {
   if (lastOrchestrator) renderOrchestrator(lastOrchestrator);
   if (lastProxySummary) renderProxyBadge(lastProxySummary);
   renderAccountsTable();
+  renderExportAccountsTable();
+  updateExportSummary();
 }
 
 function toggleLang() {
@@ -328,6 +351,7 @@ document.querySelectorAll(".nav-tab").forEach((btn) => {
     btn.classList.add("active");
     document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
     if (btn.dataset.tab === "proxies") loadProxies();
+    if (btn.dataset.tab === "export") loadExportAccounts();
     if (btn.dataset.tab === "settings") fillSettingsForm(currentSettings);
   });
 });
@@ -511,12 +535,15 @@ function renderAccountsTable() {
 function toggleOne(id, checked) {
   if (checked) selectedIds.add(id);
   else selectedIds.delete(id);
+  updateExportSummary();
 }
 
 function toggleSelectAll(checked) {
   selectedIds.clear();
   if (checked) accountsCache.forEach((a) => selectedIds.add(a.id));
   renderAccountsTable();
+  renderExportAccountsTable();
+  updateExportSummary();
 }
 
 // Actions
@@ -875,19 +902,210 @@ async function reloadProxies() {
 }
 
 // Export & Push
-function downloadExport(fmt) {
-  window.open(`/api/export/${encodeURIComponent(fmt)}`, "_blank");
+function isValidExportAccount(a) {
+  return a.status === "success" && a.cookie_valid === 1 && Boolean(a.has_cookies);
+}
+
+async function loadExportAccounts() {
+  const data = await api("/api/accounts?status=all&limit=5000");
+  exportAccountsCache = data.items || [];
+  renderExportAccountsTable();
+  updateExportSummary();
+}
+
+function renderExportAccountsTable() {
+  const tbody = document.getElementById("exportAccountsTbody");
+  if (!tbody) return;
+  if (!exportAccountsCache.length) {
+    tbody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center; padding:18px;">${esc(t("msg.noAccounts"))}</td></tr>`;
+    return;
+  }
+  const ordered = [...exportAccountsCache].sort((a, b) => {
+    const score = (x) => (isValidExportAccount(x) ? 0 : x.has_cookies ? 1 : 2);
+    return score(a) - score(b) || a.id - b.id;
+  });
+  tbody.innerHTML = ordered
+    .map((a) => {
+      const checked = selectedIds.has(a.id) ? "checked" : "";
+      const credType = a.credential_type || "none";
+      const credTag = `<span class="cred-tag cred-${esc(credType)}">${esc(t(`cred.${credType}`))}</span>`;
+      let validTag = `<span class="muted">-</span>`;
+      if (a.has_cookies) {
+        if (a.cookie_valid === 1) validTag = `<span class="status-tag status-success">${esc(t("valid.ok"))}</span>`;
+        else if (a.cookie_valid === 0) validTag = `<span class="status-tag status-invalid_or_banned">${esc(t("valid.bad"))}</span>`;
+        else validTag = `<span class="status-tag status-pending">${esc(t("valid.none"))}</span>`;
+      }
+      return `
+        <tr>
+          <td><input type="checkbox" ${checked} onchange="toggleExportOne(${a.id}, this.checked)" /></td>
+          <td class="mono muted">${a.id}</td>
+          <td class="mono">${esc(a.email)}</td>
+          <td>${credTag}</td>
+          <td><span class="status-tag status-${esc(a.status)}">${esc(t(`status.${a.status}`) || a.status)}</span></td>
+          <td>${validTag}</td>
+          <td class="truncate" title="${esc(a.reason || "")}">${esc(a.reason || "-")}</td>
+        </tr>`;
+    })
+    .join("");
+}
+
+function toggleExportOne(id, checked) {
+  if (checked) selectedIds.add(id);
+  else selectedIds.delete(id);
+  renderAccountsTable();
+  updateExportSummary();
+}
+
+function toggleSelectAllExport(checked) {
+  selectedIds.clear();
+  if (checked) exportAccountsCache.forEach((a) => selectedIds.add(a.id));
+  renderAccountsTable();
+  renderExportAccountsTable();
+  updateExportSummary();
+}
+
+function selectValidExportAccounts() {
+  selectedIds.clear();
+  const list = exportAccountsCache.length ? exportAccountsCache : accountsCache;
+  list.filter(isValidExportAccount).forEach((a) => selectedIds.add(a.id));
+  const scopeEl = document.getElementById("exportScope");
+  if (scopeEl) scopeEl.value = "selected";
+  renderAccountsTable();
+  renderExportAccountsTable();
+  updateExportSummary();
+}
+
+function clearExportSelection() {
+  selectedIds.clear();
+  const chk1 = document.getElementById("chkAll");
+  const chk2 = document.getElementById("chkAllExport");
+  if (chk1) chk1.checked = false;
+  if (chk2) chk2.checked = false;
+  renderAccountsTable();
+  renderExportAccountsTable();
+  updateExportSummary();
+}
+
+function updateExportSummary() {
+  const meta = document.getElementById("exportScopeMeta");
+  const scopeEl = document.getElementById("exportScope");
+  const validEl = document.getElementById("exportValidOnly");
+  const pushBtn = document.getElementById("btnPushM2a");
+  const list = exportAccountsCache.length ? exportAccountsCache : accountsCache;
+  const scope = scopeEl ? scopeEl.value : "all";
+  const validOnly = validEl ? validEl.checked : true;
+
+  const totalValid = list.filter(isValidExportAccount).length;
+  const totalWithCookie = list.filter((a) => a.has_cookies).length;
+  const selList = list.filter((a) => selectedIds.has(a.id));
+  const selValid = selList.filter(isValidExportAccount).length;
+  const selWithCookie = selList.filter((a) => a.has_cookies).length;
+
+  if (meta) {
+    if (currentLang === "zh") {
+      meta.textContent =
+        scope === "selected"
+          ? `已勾选 ${selectedIds.size} 个账号（其中成功且 Cookie 有效 ${selValid} 个 / 含 Cookie ${selWithCookie} 个）`
+          : `全库共 ${list.length} 个账号（成功且 Cookie 有效 ${totalValid} 个 / 含 Cookie ${totalWithCookie} 个）`;
+    } else {
+      meta.textContent =
+        scope === "selected"
+          ? `Selected ${selectedIds.size} accounts (${selValid} success & valid / ${selWithCookie} with cookies)`
+          : `Total ${list.length} accounts (${totalValid} success & valid / ${totalWithCookie} with cookies)`;
+    }
+  }
+  if (pushBtn) {
+    if (scope === "selected") {
+      const cnt = validOnly ? selValid : selWithCookie;
+      pushBtn.textContent = `${t("btn.pushM2aSelected")} (${cnt})`;
+    } else {
+      const cnt = validOnly ? totalValid : totalWithCookie;
+      pushBtn.textContent = `${t("btn.pushM2a")} (${cnt})`;
+    }
+  }
+}
+
+function exportSelectedFromAccounts() {
+  if (!selectedIds.size) {
+    return toast(currentLang === "zh" ? "请先勾选要导出的账号" : "Select accounts first");
+  }
+  const scopeEl = document.getElementById("exportScope");
+  if (scopeEl) scopeEl.value = "selected";
+  document.querySelectorAll(".nav-tab").forEach((b) => b.classList.remove("active"));
+  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+  const expTab = document.querySelector('.nav-tab[data-tab="export"]');
+  if (expTab) expTab.classList.add("active");
+  document.getElementById("tab-export").classList.add("active");
+  loadExportAccounts();
+}
+
+async function downloadExport(fmt) {
+  const scope = document.getElementById("exportScope")?.value || "all";
+  const validOnly = document.getElementById("exportValidOnly")?.checked ?? true;
+  const params = new URLSearchParams();
+  params.set("valid_only", validOnly ? "true" : "false");
+
+  if (scope === "selected") {
+    const ids = Array.from(selectedIds);
+    if (!ids.length) {
+      return toast(currentLang === "zh" ? "请先勾选要导出的账号" : "Select accounts first");
+    }
+    params.set("ids", ids.join(","));
+  }
+
+  try {
+    const res = await fetch(`/api/export/${encodeURIComponent(fmt)}?${params.toString()}`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || `HTTP ${res.status}`);
+    }
+    const text = await res.text();
+    const isEmptyJson = fmt === "json" && (!text.trim() || JSON.parse(text).accounts?.length === 0);
+    if (!text.trim() || isEmptyJson) {
+      return toast(
+        currentLang === "zh"
+          ? "没有符合条件的账号可导出（默认仅导出成功且 Cookie 有效的账号）"
+          : "No matching accounts to export (default: success & valid cookies only)"
+      );
+    }
+    const disp = res.headers.get("Content-Disposition") || "";
+    const m = disp.match(/filename="([^"]+)"/);
+    const filename = m ? m[1] : `${fmt}.txt`;
+    const blob = new Blob([text], { type: res.headers.get("Content-Type") || "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  } catch (e) {
+    toast(e.message);
+  }
 }
 
 async function pushToMuse2Api() {
   const gateway_url = document.getElementById("pushUrl").value.trim();
   const admin_key = document.getElementById("pushKey").value.trim();
+  const scope = document.getElementById("exportScope")?.value || "all";
+  const valid_only = document.getElementById("exportValidOnly")?.checked ?? true;
   const pre = document.getElementById("pushResult");
+
+  const payload = { gateway_url, admin_key, valid_only };
+  if (scope === "selected") {
+    const ids = Array.from(selectedIds);
+    if (!ids.length) {
+      return toast(currentLang === "zh" ? "请先勾选要推送的账号" : "Select accounts first");
+    }
+    payload.account_ids = ids;
+  }
+
   try {
     const res = await api("/api/export/push-muse2api", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ gateway_url, admin_key }),
+      body: JSON.stringify(payload),
     });
     pre.style.display = "block";
     pre.textContent = JSON.stringify(res, null, 2);
@@ -928,6 +1146,23 @@ function fillSettingsForm(s) {
     if (el.type === "checkbox") el.checked = Boolean(s[k]);
     else el.value = s[k] ?? "";
   });
+  const qEl = document.getElementById("quickHybridPref");
+  if (qEl) qEl.value = s.hybrid_login_preference || "password_first";
+}
+
+async function quickSwitchHybridPref(val) {
+  try {
+    currentSettings = await api("/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ settings: { hybrid_login_preference: val } }),
+    });
+    fillSettingsForm(currentSettings);
+    const label = val === "mail_first" ? t("quick.mailFirst") : t("quick.pwdFirst");
+    toast(currentLang === "zh" ? `已切换并保存：${label}` : `Saved: ${label}`);
+  } catch (e) {
+    toast(e.message);
+  }
 }
 
 async function saveSettings() {
@@ -945,6 +1180,7 @@ async function saveSettings() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ settings: patch }),
     });
+    fillSettingsForm(currentSettings);
     document.getElementById("pushUrl").value = currentSettings.muse2api_url || "";
     document.getElementById("pushKey").value = currentSettings.muse2api_admin_key || "";
     toast(currentLang === "zh" ? "设置已保存" : "Settings saved");

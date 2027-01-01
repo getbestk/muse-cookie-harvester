@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from muse_harvester import server
-from muse_harvester.browser_worker import choose_auth_action, classify_page_snapshot
+from muse_harvester.browser_worker import choose_auth_action, classify_page_snapshot, evaluate_session_payload
 from muse_harvester.db import Database
 from muse_harvester.orchestrator import BatchOrchestrator, EventBus
 from muse_harvester.proxy_manager import ProxyManager
@@ -25,7 +25,13 @@ def test_fastapi_endpoints_import_and_export(tmp_path: Path, monkeypatch: pytest
     with TestClient(server.app) as client:
         r = client.get("/")
         assert r.status_code == 200
+        assert "no-store" in r.headers.get("cache-control", "")
         assert "Muse Cookie Harvester" in r.text or "Muse Harvester" in r.text
+
+        js = client.get("/static/app.js")
+        assert js.status_code == 200
+        assert "no-store" in js.headers.get("cache-control", "")
+        assert "hybrid_login_preference" in js.text
 
         sample = (
             "u1@example.com----https://mail.example.com/api/mail/111\n"
@@ -61,14 +67,67 @@ def test_fastapi_endpoints_import_and_export(tmp_path: Path, monkeypatch: pytest
         assert det.json()["password"] == "Secret#789"
         assert det.json()["mail_url"] == "https://mail.example.com/a/u3@example.net"
 
-        exp_m2a = client.get("/api/export/muse2api_txt")
-        assert exp_m2a.status_code == 200
-        assert "u2@example.org | hatch_sess=abc123" in exp_m2a.text
+        # Default export only exports success + cookie_valid==1 (u2 has cookie_valid=None so excluded by default)
+        exp_m2a_default = client.get("/api/export/muse2api_txt")
+        assert exp_m2a_default.status_code == 200
+        assert exp_m2a_default.text == ""
+
+        # Explicit valid_only=false includes unchecked imported cookies
+        exp_m2a_all = client.get("/api/export/muse2api_txt?valid_only=false")
+        assert exp_m2a_all.status_code == 200
+        assert "u2@example.org | hatch_sess=abc123" in exp_m2a_all.text
+
+        # Mark u2 valid and u3 success+expired to verify strict valid_only filtering and ?ids= selection
+        import asyncio
+
+        u2_id = by_email["u2@example.org"]["id"]
+        u3_id = by_email["u3@example.net"]["id"]
+        asyncio.run(test_db.update_cookie_validation(u2_id, is_valid=True, reason="valid"))
+        asyncio.run(
+            test_db.save_account_result(
+                u3_id,
+                server.AccountStatus.SUCCESS,
+                reason="expired",
+                cookies=[{"name": "hatch_sess", "value": "expired999", "domain": ".muse.ai"}],
+                cookie_valid=0,
+            )
+        )
+
+        exp_m2a_valid = client.get("/api/export/muse2api_txt")
+        assert exp_m2a_valid.status_code == 200
+        assert "u2@example.org | hatch_sess=abc123" in exp_m2a_valid.text
+        assert "u3@example.net" not in exp_m2a_valid.text
+
+        # Selected export by ids (selecting only expired u3 with valid_only=true -> empty; selecting u2 -> included)
+        exp_sel_expired = client.get(f"/api/export/muse2api_txt?ids={u3_id}")
+        assert exp_sel_expired.status_code == 200
+        assert exp_sel_expired.text == ""
+
+        exp_sel_valid = client.get(f"/api/export/muse2api_txt?ids={u2_id},{u3_id}")
+        assert exp_sel_valid.status_code == 200
+        assert "u2@example.org | hatch_sess=abc123" in exp_sel_valid.text
+        assert "u3@example.net" not in exp_sel_valid.text
+        assert 'filename="muse2api_accounts_selected.txt"' in exp_sel_valid.headers.get("content-disposition", "")
+
+        # Push endpoint also enforces valid_only=True by default and supports account_ids
+        monkeypatch.setattr(server, "DEMO_MODE", True)
+        push_bad = client.post(
+            "/api/export/push-muse2api",
+            json={"gateway_url": "http://127.0.0.1:18610", "account_ids": [u3_id]},
+        )
+        assert push_bad.status_code == 400
+
+        push_ok = client.post(
+            "/api/export/push-muse2api",
+            json={"gateway_url": "http://127.0.0.1:18610", "account_ids": [u2_id, u3_id]},
+        )
+        assert push_ok.status_code == 200
+        assert push_ok.json()["total"] == 1
+        assert push_ok.json()["details"][0]["email"] == "u2@example.org"
 
         exp_failed = client.get("/api/export/failed_txt")
         assert exp_failed.status_code == 200
         assert "u1@example.com----https://mail.example.com/api/mail/111----pending----" in exp_failed.text
-        assert "u3@example.net----Secret#789----https://mail.example.com/a/u3@example.net----pending----" in exp_failed.text
         assert "u4@example.com----OnlyPwd#456----pending----" in exp_failed.text
 
         upd = client.put(
@@ -191,3 +250,23 @@ def test_classify_page_snapshot_avoids_landing_whatsapp_false_positive_and_split
         has_pwd=False,
     )
     assert st6 == "verify"
+
+
+def test_evaluate_session_payload_rejects_checkpoint_and_disabled_vm():
+    ok1, msg1, k1 = evaluate_session_payload(
+        {"status": "assigned", "vm_id": "15cbdf0d-1234", "vm_state": "UNKNOWN"}
+    )
+    assert ok1 is True and k1 == "valid" and "15cbdf0d" in msg1
+
+    ok2, msg2, k2 = evaluate_session_payload(
+        {"status": "unavailable", "vm_resolution_issue": {"kind": "retryable", "lookupFailure": "checkpoint_required"}}
+    )
+    assert ok2 is False and k2 == "checkpoint_required" and "checkpoint_required" in msg2
+
+    ok3, msg3, k3 = evaluate_session_payload(
+        {"status": "assigned", "vm_id": "ce993733-2298", "vm_state": "DISABLED"}
+    )
+    assert ok3 is False and k3 == "vm_disabled" and "DISABLED" in msg3
+
+    ok4, msg4, k4 = evaluate_session_payload({"status": "unavailable"})
+    assert ok4 is False and k4 == "unavailable"

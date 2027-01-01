@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -66,6 +66,16 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Muse Harvester", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def _no_cache_ui_middleware(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+    return response
+
+
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
@@ -321,40 +331,69 @@ async def validate_cookies(req: ValidateCookiesRequest) -> dict[str, Any]:
 # ---------- Export & muse2api Push ----------
 
 
+def _is_exportable_valid(acc: dict[str, Any]) -> bool:
+    return (
+        acc.get("status") == AccountStatus.SUCCESS.value
+        and acc.get("cookie_valid") == 1
+        and bool(acc.get("hatch_sess"))
+    )
+
+
+def _parse_ids_param(ids: str) -> list[int]:
+    result: list[int] = []
+    for part in (ids or "").split(","):
+        s = part.strip()
+        if not s:
+            continue
+        if s.isdigit():
+            result.append(int(s))
+    return result
+
+
 @app.get("/api/export/{fmt}")
 async def export_data(
     fmt: str,
     status: str = Query("all"),
+    ids: str = Query(""),
+    valid_only: bool = Query(True),
 ) -> PlainTextResponse:
-    rows = await db.list_accounts(status=status if status != "all" else None, limit=5000)
+    selected_ids = _parse_ids_param(ids)
+    if selected_ids:
+        rows = await db.get_accounts_by_ids(selected_ids)
+        if status and status != "all":
+            rows = [r for r in rows if r.get("status") == status]
+    else:
+        rows = await db.list_accounts(status=status if status != "all" else None, limit=5000)
+
+    suffix = "_selected" if selected_ids else ""
 
     if fmt == "muse2api_txt":
-        succ = [r for r in rows if r["status"] == AccountStatus.SUCCESS.value or r.get("hatch_sess")]
-        content = export_muse2api_batch_txt(succ)
+        targets = [r for r in rows if _is_exportable_valid(r)] if valid_only else [r for r in rows if r.get("hatch_sess")]
+        content = export_muse2api_batch_txt(targets)
         return PlainTextResponse(
             content,
-            headers={"Content-Disposition": 'attachment; filename="muse2api_accounts.txt"'},
+            headers={"Content-Disposition": f'attachment; filename="muse2api_accounts{suffix}.txt"'},
         )
     if fmt == "cookie_header_txt":
-        succ = [r for r in rows if r.get("hatch_sess")]
-        content = export_cookie_header_txt(succ)
+        targets = [r for r in rows if _is_exportable_valid(r)] if valid_only else [r for r in rows if r.get("hatch_sess")]
+        content = export_cookie_header_txt(targets)
         return PlainTextResponse(
             content,
-            headers={"Content-Disposition": 'attachment; filename="muse_cookies_header.txt"'},
+            headers={"Content-Disposition": f'attachment; filename="muse_cookies_header{suffix}.txt"'},
         )
     if fmt == "json":
-        succ = [r for r in rows if r.get("hatch_sess")]
-        content = export_full_json(succ)
+        targets = [r for r in rows if _is_exportable_valid(r)] if valid_only else [r for r in rows if r.get("hatch_sess")]
+        content = export_full_json(targets)
         return PlainTextResponse(
             content,
             media_type="application/json",
-            headers={"Content-Disposition": 'attachment; filename="muse_cookies_full.json"'},
+            headers={"Content-Disposition": f'attachment; filename="muse_cookies_full{suffix}.json"'},
         )
     if fmt == "failed_txt":
         content = export_failed_txt(rows)
         return PlainTextResponse(
             content,
-            headers={"Content-Disposition": 'attachment; filename="muse_failed_accounts.txt"'},
+            headers={"Content-Disposition": f'attachment; filename="muse_failed_accounts{suffix}.txt"'},
         )
     raise HTTPException(status_code=400, detail=f"不支持的导出格式: {fmt}")
 
@@ -372,9 +411,18 @@ async def push_muse2api(req: PushMuse2ApiRequest) -> dict[str, Any]:
     else:
         targets = await db.get_accounts_by_statuses([AccountStatus.SUCCESS.value])
 
-    targets = [t for t in targets if t.get("hatch_sess")]
+    if req.valid_only:
+        targets = [t for t in targets if _is_exportable_valid(t)]
+    else:
+        targets = [t for t in targets if t.get("hatch_sess")]
+
     if not targets:
-        raise HTTPException(status_code=400, detail="没有可推送的已提取 Cookie 账号")
+        msg = (
+            "没有可推送的成功且 Cookie 有效账号（请先复检 Cookie 或取消「仅成功且有效」限制）"
+            if req.valid_only
+            else "没有可推送的已提取 Cookie 账号"
+        )
+        raise HTTPException(status_code=400, detail=msg)
 
     if DEMO_MODE:
         result = {

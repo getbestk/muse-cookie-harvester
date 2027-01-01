@@ -1,6 +1,12 @@
 import pytest
 
-from muse_harvester.mail_client import MailClient, MailSnapshot, parse_mail_response, resolve_spa_code_endpoint
+from muse_harvester.mail_client import (
+    MailClient,
+    MailSnapshot,
+    parse_mail_response,
+    resolve_spa_code_endpoint,
+    resolve_tempmail_plus_target,
+)
 
 
 def test_parse_xmmail_login_code():
@@ -74,6 +80,40 @@ def test_resolve_spa_code_endpoint():
     assert resolved2 == "https://api.example.com/api/v1/code/tok123?format=json"
 
     assert resolve_spa_code_endpoint("https://mail.example.com/normal", "<html><body>hello</body></html>") is None
+
+
+def test_resolve_and_parse_tempmail_plus():
+    assert resolve_tempmail_plus_target("https://tempmail.plus/en/?alice@example.com") == (
+        "https://tempmail.plus",
+        "alice@example.com",
+        "",
+    )
+    assert resolve_tempmail_plus_target("https://tempmail.plus/zh/?email=bob@example.org&epin=4321") == (
+        "https://tempmail.plus",
+        "bob@example.org",
+        "4321",
+    )
+    assert resolve_tempmail_plus_target("https://tempmail.plus/en/#!carol@example.net") == (
+        "https://tempmail.plus",
+        "carol@example.net",
+        "",
+    )
+    assert resolve_tempmail_plus_target("https://mail.example.com/en/?alice@example.com") is None
+
+    list_json = (
+        '{"count":2,"first_id":998877,"mail_list":['
+        '{"mail_id":998877,"from_mail":"notification@email.meta.com","subject":"Use code 654321 to log in","time":"2027-01-01 13:35:10"}'
+        '],"result":true}'
+    )
+    snap = parse_mail_response("application/json", list_json)
+    assert snap.code == "654321"
+    assert snap.timestamp == "2027-01-01 13:35:10"
+    assert not snap.is_empty
+
+    empty_json = '{"count":0,"first_id":0,"mail_list":[],"result":true}'
+    snap_empty = parse_mail_response("application/json", empty_json)
+    assert snap_empty.is_empty is True
+    assert snap_empty.code is None
 
 
 @pytest.mark.asyncio

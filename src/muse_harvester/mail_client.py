@@ -21,6 +21,7 @@ MAIL_BODY_START_RE = re.compile(r'<div[^>]*class="mail-content"[^>]*>', re.S | r
 API_BASE_RE = re.compile(r"""(?:const|let|var)\s+API_BASE\s*=\s*["']([^"']*)["']""")
 SPA_PATH_TOKEN_RE = re.compile(r"^/(?:a|api/v1/code)/(.+)$", re.I)
 CODE_VALUE_RE = re.compile(r"^\d{6,8}$")
+EMAIL_IN_STR_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 
 # High-precision patterns for Meta / Muse login verification codes (6-8 digits)
 CODE_PATTERNS = (
@@ -122,8 +123,52 @@ def resolve_spa_code_endpoint(mail_url: str, html_body: str) -> str | None:
     return f"{origin}/api/v1/code/{quote(token, safe='')}?format=json"
 
 
+def resolve_tempmail_plus_target(mail_url: str) -> tuple[str, str, str] | None:
+    """Detect `tempmail.plus` mailbox URLs and return `(origin, email, epin)`.
+
+    Supports URLs like:
+    - `https://tempmail.plus/en/?user@merepost.com`
+    - `https://tempmail.plus/zh/?email=user@mailto.plus&epin=1234`
+    - `https://tempmail.plus/en/#!user@rover.info`
+    - `https://tempmail.plus/api/mails?email=user@fexpost.com&epin=`
+    """
+    parts = urlsplit(mail_url)
+    host = (parts.hostname or "").lower()
+    if host != "tempmail.plus" and not host.endswith(".tempmail.plus"):
+        return None
+    if not parts.scheme or not parts.netloc:
+        return None
+
+    qs = parse_qs(parts.query, keep_blank_values=True)
+    epin = (qs.get("epin") or [""])[0].strip()
+
+    email = ""
+    for key in ("email", "e", "account", "addr"):
+        vals = qs.get(key)
+        if vals and EMAIL_IN_STR_RE.fullmatch(vals[0].strip()):
+            email = vals[0].strip()
+            break
+
+    if not email and parts.query:
+        # Handle bare query syntax: `https://tempmail.plus/en/?user@merepost.com`
+        m = EMAIL_IN_STR_RE.search(unquote(parts.query))
+        if m:
+            email = m.group(0)
+
+    if not email and parts.fragment:
+        m = EMAIL_IN_STR_RE.search(unquote(parts.fragment))
+        if m:
+            email = m.group(0)
+
+    if not email:
+        return None
+
+    origin = f"{parts.scheme}://{parts.netloc}"
+    return origin, email, epin
+
+
 def parse_mail_response(content_type: str, body: str) -> MailSnapshot:
-    """Parse XMmail HTML, SPA JSON, or generic JSON/plain-text mail API response into a MailSnapshot."""
+    """Parse XMmail HTML, SPA JSON, tempmail.plus JSON, or generic JSON/plain-text mail API response."""
     if not body or not body.strip():
         return MailSnapshot(is_empty=True, fingerprint="empty")
 
@@ -132,17 +177,20 @@ def parse_mail_response(content_type: str, body: str) -> MailSnapshot:
         try:
             data = json.loads(body)
             if isinstance(data, dict):
-                # Support common JSON mail API shapes (including `{status_code: 0, data: {...}}`)
+                # Support common JSON mail API shapes (including `{status_code: 0, data: {...}}` and tempmail.plus `mail_list`)
                 msg: dict = data
-                for list_key in ("messages", "mails", "data", "items"):
-                    val = data.get(list_key)
-                    if isinstance(val, list) and val:
-                        if isinstance(val[0], dict):
-                            msg = val[0]
+                for list_key in ("mail_list", "messages", "mails", "data", "items"):
+                    if list_key in data:
+                        val = data.get(list_key)
+                        if isinstance(val, list):
+                            if not val:
+                                return MailSnapshot(is_empty=True, fingerprint="empty")
+                            if isinstance(val[0], dict):
+                                msg = val[0]
+                                break
+                        elif isinstance(val, dict):
+                            msg = val
                             break
-                    elif isinstance(val, dict):
-                        msg = val
-                        break
 
                 api_status = str(msg.get("status") or "").strip().lower()
                 if api_status == "invalid":
@@ -166,12 +214,14 @@ def parse_mail_response(content_type: str, body: str) -> MailSnapshot:
                     )
 
                 subject = str(msg.get("subject") or msg.get("title") or "")
-                sender = str(msg.get("from") or msg.get("sender") or "")
+                sender = str(msg.get("from") or msg.get("from_mail") or msg.get("sender") or "")
+                mail_id = str(msg.get("mail_id") or msg.get("id") or "")
                 ts = str(
                     msg.get("sent_at")
                     or msg.get("received_at")
                     or msg.get("date")
                     or msg.get("time")
+                    or msg.get("timestamp")
                     or msg.get("created_at")
                     or ""
                 )
@@ -181,7 +231,7 @@ def parse_mail_response(content_type: str, body: str) -> MailSnapshot:
                 body_text = _strip_html(raw_content) if "<" in raw_content else raw_content.strip()
                 raw_code = str(msg.get("code") or "").strip()
                 code = raw_code if CODE_VALUE_RE.fullmatch(raw_code) else extract_code_from_text(subject, body_text)
-                fp = hashlib.sha256(f"{ts}|{subject}|{code}|{body_text[:200]}".encode()).hexdigest()[:16]
+                fp = hashlib.sha256(f"{mail_id}|{ts}|{subject}|{code}|{body_text[:200]}".encode()).hexdigest()[:16]
                 combined = f"{subject} {body_text}".lower()
                 return MailSnapshot(
                     subject=subject,
@@ -237,11 +287,64 @@ class MailClient:
     def __init__(self, timeout_sec: float = 15.0) -> None:
         self.timeout_sec = timeout_sec
         self._resolved_endpoints: dict[str, str] = {}
+        self._tempmail_detail_cache: dict[tuple[str, str], MailSnapshot] = {}
+
+    async def _fetch_tempmail_plus(self, client: httpx.AsyncClient, origin: str, email: str, epin: str) -> MailSnapshot:
+        q_email = quote(email, safe="")
+        q_epin = quote(epin, safe="")
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            "Accept": "application/json",
+            "Referer": f"{origin}/en/",
+        }
+        list_url = f"{origin}/api/mails?email={q_email}&limit=10&epin={q_epin}"
+        resp = await client.get(list_url, headers=headers)
+        resp.raise_for_status()
+        data = resp.json()
+        mail_list = data.get("mail_list") if isinstance(data, dict) else None
+        if not isinstance(mail_list, list) or not mail_list:
+            return MailSnapshot(is_empty=True, fingerprint="empty")
+
+        latest = mail_list[0]
+        mail_id = str(latest.get("mail_id") or data.get("first_id") or "").strip()
+        cache_key = (email.lower(), mail_id)
+        if mail_id and cache_key in self._tempmail_detail_cache:
+            return self._tempmail_detail_cache[cache_key]
+
+        list_snap = parse_mail_response("application/json", resp.text)
+        # Fetch full message detail for the latest mail_id so body-only codes and suspension notices are captured
+        if mail_id:
+            try:
+                det_url = f"{origin}/api/mails/{quote(mail_id, safe='')}?email={q_email}&epin={q_epin}"
+                det_resp = await client.get(det_url, headers=headers)
+                if det_resp.status_code == 200:
+                    det_data = det_resp.json()
+                    if isinstance(det_data, dict):
+                        if "mail_id" not in det_data:
+                            det_data["mail_id"] = mail_id
+                        if not det_data.get("subject") and latest.get("subject"):
+                            det_data["subject"] = latest["subject"]
+                        if not det_data.get("time") and latest.get("time"):
+                            det_data["time"] = latest["time"]
+                        det_snap = parse_mail_response("application/json", json.dumps(det_data, ensure_ascii=False))
+                        if not det_snap.is_empty:
+                            self._tempmail_detail_cache[cache_key] = det_snap
+                            if len(self._tempmail_detail_cache) > 200:
+                                self._tempmail_detail_cache.clear()
+                            return det_snap
+            except Exception:
+                pass
+        return list_snap
 
     async def fetch_snapshot(self, mail_url: str) -> MailSnapshot:
         # Mail API endpoints are queried directly without routing through browser proxies for reliability.
+        tm_target = resolve_tempmail_plus_target(mail_url)
         cached_api = self._resolved_endpoints.get(mail_url)
         async with httpx.AsyncClient(timeout=self.timeout_sec, follow_redirects=True, trust_env=False) as client:
+            if tm_target:
+                origin, email, epin = tm_target
+                return await self._fetch_tempmail_plus(client, origin, email, epin)
+
             if cached_api:
                 resp = await client.get(
                     cached_api,

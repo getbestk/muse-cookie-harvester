@@ -3,9 +3,14 @@ import pytest
 from muse_harvester.mail_client import (
     MailClient,
     MailSnapshot,
+    detect_mailbox_gate,
+    generalize_xhr_url,
+    looks_like_js_shell,
     parse_mail_response,
+    render_url_template,
     resolve_spa_code_endpoint,
     resolve_tempmail_plus_target,
+    score_sniffed_response,
 )
 
 
@@ -126,7 +131,7 @@ async def test_wait_for_new_code_skips_excluded_rejected_code(monkeypatch: pytes
     )
     mc = MailClient()
 
-    async def _fake_fetch(_url: str) -> MailSnapshot:
+    async def _fake_fetch(_url: str, **_kwargs) -> MailSnapshot:
         return next(snaps)
 
     monkeypatch.setattr(mc, "fetch_snapshot", _fake_fetch)
@@ -139,3 +144,49 @@ async def test_wait_for_new_code_skips_excluded_rejected_code(monkeypatch: pytes
     )
     assert code == "222222"
     assert snap is not None and snap.fingerprint == "fp2"
+
+
+def test_universal_resolver_helpers_generalize_render_gate_and_score():
+    # Generalize encoded email + strip cache-buster `_t`
+    tpl = generalize_xhr_url(
+        "https://newmail.example.com/api/v2/inbox?addr=alice%40example.com&_t=1798800000",
+        "https://newmail.example.com/view/alice@example.com",
+        email="alice@example.com",
+    )
+    assert tpl == "https://newmail.example.com/api/v2/inbox?addr={email_encoded}"
+    assert render_url_template(tpl, "https://newmail.example.com/view/bob@example.org") == (
+        "https://newmail.example.com/api/v2/inbox?addr=bob%40example.org"
+    )
+
+    # Static non-account endpoint (e.g. __ip_inspect) must NOT generalize
+    assert generalize_xhr_url(
+        "https://newmail.example.com/api/v1/code/__ip_inspect",
+        "https://newmail.example.com/a/alice@example.com",
+    ) is None
+
+    # JS shell detection
+    spa_html = "<!doctype html><html><body><div id='app'></div><script src='/app.js'></script></body></html>"
+    assert looks_like_js_shell("text/html", spa_html, MailSnapshot(is_empty=True)) is True
+    assert looks_like_js_shell("text/html", spa_html, MailSnapshot(code="123456")) is False
+
+    # Mailbox Gate detection
+    assert detect_mailbox_gate("https://x.com/cdn-cgi/challenge", "Just a moment...", "", []) is not None
+    assert detect_mailbox_gate("https://x.com/box", "Inbox", "Hello", ["https://challenges.cloudflare.com/turnstile"]) is not None
+    assert detect_mailbox_gate("https://x.com/box", "Inbox", "请输入提取密码", [], has_pwd_input=True) is not None
+    assert detect_mailbox_gate("https://x.com/box", "Inbox", "Waiting for mail...", []) is None
+
+    # Sniffed response scoring: ignores __ip_inspect, scores real code & waiting shapes
+    sc_bad, _ = score_sniffed_response("https://x.com/api/v1/code/__ip_inspect", "application/json", '{"ok":true}')
+    assert sc_bad == 0
+    sc_code, snap_code = score_sniffed_response(
+        "https://x.com/api/inbox?e=a@b.com",
+        "application/json",
+        '{"data":{"status":"ok","code":"654321","subject":"Use code 654321 to log in"}}',
+    )
+    assert sc_code >= 150 and snap_code is not None and snap_code.code == "654321"
+    sc_wait, snap_wait = score_sniffed_response(
+        "https://x.com/api/inbox?e=a@b.com",
+        "application/json",
+        '{"mail_list":[]}',
+    )
+    assert sc_wait >= 30 and snap_wait is not None and snap_wait.is_empty is True

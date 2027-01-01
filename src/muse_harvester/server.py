@@ -25,6 +25,7 @@ from .exporter import (
 from .models import (
     AccountStatus,
     ImportRequest,
+    MailTestRequest,
     ProxyToggleRequest,
     PushMuse2ApiRequest,
     RetryRequest,
@@ -528,6 +529,94 @@ async def test_single_proxy(name: str) -> dict[str, Any]:
 async def toggle_proxy(name: str, req: ProxyToggleRequest) -> dict[str, Any]:
     await db.set_proxy_node_enabled(name, req.enabled)
     return {"ok": True, "name": name, "enabled": req.enabled}
+
+
+# ---------- Mail Resolver Tester & Learned Rules ----------
+
+
+@app.post("/api/mail/test")
+async def test_mail_url(req: MailTestRequest) -> dict[str, Any]:
+    mail_url = req.mail_url.strip()
+    if not mail_url.startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="请填写有效的 http(s):// 接码链接")
+
+    if DEMO_MODE:
+        return {
+            "ok": True,
+            "resolved_via": "l1_http",
+            "code": "839204",
+            "subject": "Use code 839204 to log in",
+            "sender": "notification@email.meta.com",
+            "timestamp": "2027-01-01 12:00:00",
+            "is_empty": False,
+            "is_suspended_notice": False,
+            "is_invalid_mailbox": False,
+            "invalid_reason": "",
+            "is_gated": False,
+            "gate_reason": "",
+            "learned_template": "",
+            "body_preview": "[DEMO] Use code 839204 to log in",
+            "rules": await db.list_mail_rules(),
+        }
+
+    settings = await db.get_settings()
+    channel = str(settings.get("browser_channel") or "chrome")
+    lease = None
+    proxy_url: str | None = None
+    if req.use_proxy_fallback and proxy_manager.status_summary["node_count"]:
+        lease = await proxy_manager.acquire_lease()
+        if lease:
+            proxy_url = lease.proxy_url
+
+    try:
+        snap = await orchestrator.mail_client.fetch_snapshot(
+            mail_url,
+            email=req.email.strip(),
+            proxy_url=proxy_url,
+            allow_browser=req.allow_browser,
+            browser_channel=channel,
+        )
+        return {
+            "ok": not snap.is_gated and not snap.is_invalid_mailbox,
+            "resolved_via": snap.resolved_via,
+            "code": snap.code,
+            "subject": snap.subject,
+            "sender": snap.sender,
+            "timestamp": snap.timestamp,
+            "is_empty": snap.is_empty,
+            "is_suspended_notice": snap.is_suspended_notice,
+            "is_invalid_mailbox": snap.is_invalid_mailbox,
+            "invalid_reason": snap.invalid_reason,
+            "is_gated": snap.is_gated,
+            "gate_reason": snap.gate_reason,
+            "learned_template": snap.learned_template,
+            "body_preview": (snap.body_text or "")[:360],
+            "rules": await db.list_mail_rules(),
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"接码测试失败: {str(exc)[:220]}") from exc
+    finally:
+        if lease is not None:
+            await proxy_manager.release_lease(lease.name)
+
+
+@app.get("/api/mail/rules")
+async def list_mail_rules() -> dict[str, Any]:
+    return {"items": await db.list_mail_rules()}
+
+
+@app.delete("/api/mail/rules/{host}")
+async def delete_mail_rule(host: str) -> dict[str, Any]:
+    deleted = await db.delete_mail_rule(host)
+    orchestrator.mail_client._memory_rules.pop(host.strip().lower(), None)
+    return {"deleted": deleted, "items": await db.list_mail_rules()}
+
+
+@app.delete("/api/mail/rules")
+async def clear_mail_rules() -> dict[str, Any]:
+    deleted = await db.clear_mail_rules()
+    orchestrator.mail_client._memory_rules.clear()
+    return {"deleted": deleted, "items": []}
 
 
 # ---------- Settings ----------

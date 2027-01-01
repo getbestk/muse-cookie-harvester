@@ -779,12 +779,22 @@ async def _try_switch_2fa_to_email(
     mail_client: MailClient,
     baseline: MailSnapshot | None,
     log: LogCallback,
+    *,
+    email: str = "",
+    proxy_url: str | None = None,
+    browser_channel: str = "chrome",
 ) -> tuple[bool, str, str, MailSnapshot | None]:
     """Attempt to switch a 2FA screen (directly or via `Try another way`) to email verification."""
     # Refresh mailbox baseline before triggering email code delivery
     fresh_baseline = baseline
     try:
-        fresh_baseline = await mail_client.fetch_snapshot(mail_url)
+        fresh_baseline = await mail_client.fetch_snapshot(
+            mail_url,
+            email=email,
+            proxy_url=proxy_url,
+            allow_browser=True,
+            browser_channel=browser_channel,
+        )
     except Exception:
         pass
 
@@ -889,6 +899,9 @@ async def _complete_otp_login(
     mail_interval: int,
     cancel_event: asyncio.Event | None,
     log: LogCallback,
+    *,
+    email: str = "",
+    browser_channel: str = "chrome",
 ) -> LoginResult:
     cur_baseline = baseline
     rejected_codes: set[str] = set()
@@ -902,9 +915,22 @@ async def _complete_otp_login(
             interval_sec=mail_interval,
             cancel_event=cancel_event,
             exclude_codes=rejected_codes or None,
+            email=email,
+            proxy_url=lease.proxy_url,
+            allow_browser=True,
+            browser_channel=browser_channel,
         )
         if cancel_event and cancel_event.is_set():
             return LoginResult(status=AccountStatus.PENDING, reason="任务已停止")
+
+        if snap and snap.is_gated:
+            shot = await _save_screenshot(page, account_id, "mailbox_gate")
+            return LoginResult(
+                status=AccountStatus.NEED_VERIFY,
+                reason=f"接码页触发人机验证或鉴权墙（未绕过）: {snap.gate_reason}",
+                screenshot_path=shot,
+                is_risk_event=False,
+            )
 
         if snap and snap.is_invalid_mailbox:
             shot = await _save_screenshot(page, account_id, "invalid_mailbox")
@@ -925,7 +951,8 @@ async def _complete_otp_login(
                 is_risk_event=False,
             )
 
-        await log("info", f"收到验证码 {code}，正在填入登录...")
+        via_tag = f" [{snap.resolved_via}]" if (snap and snap.resolved_via) else ""
+        await log("info", f"收到验证码 {code}{via_tag}，正在填入登录...")
         await _fill_and_submit_otp(page, code)
 
         should_retry = False
@@ -944,7 +971,13 @@ async def _complete_otp_login(
                 if otp_attempt == 0:
                     cur_baseline = snap or cur_baseline
                     try:
-                        cur_baseline = await mail_client.fetch_snapshot(mail_url)
+                        cur_baseline = await mail_client.fetch_snapshot(
+                            mail_url,
+                            email=email,
+                            proxy_url=lease.proxy_url,
+                            allow_browser=True,
+                            browser_channel=browser_channel,
+                        )
                     except Exception:
                         pass
                     resent = await _click_first_visible(page, RESEND_CODE_SELECTORS)
@@ -1011,6 +1044,9 @@ async def _complete_password_login(
     mail_interval: int,
     cancel_event: asyncio.Event | None,
     log: LogCallback,
+    *,
+    email: str = "",
+    browser_channel: str = "chrome",
 ) -> LoginResult:
     await log("info", "已进入密码输入页，正在填入密码登录...")
     pwd_loc = page.locator('input[type="password"]:visible')
@@ -1075,6 +1111,9 @@ async def _complete_password_login(
                     mail_client=mail_client,
                     baseline=baseline,
                     log=log,
+                    email=email,
+                    proxy_url=lease.proxy_url,
+                    browser_channel=browser_channel,
                 )
                 if switched:
                     return await _complete_otp_login(
@@ -1089,6 +1128,8 @@ async def _complete_password_login(
                         mail_interval=mail_interval,
                         cancel_event=cancel_event,
                         log=log,
+                        email=email,
+                        browser_channel=browser_channel,
                     )
                 if new_st == "verify":
                     shot = await _save_screenshot(page, account_id, "post_pwd_2fa_verify")
@@ -1117,6 +1158,8 @@ async def _complete_password_login(
                     mail_interval=mail_interval,
                     cancel_event=cancel_event,
                     log=log,
+                    email=email,
+                    browser_channel=browser_channel,
                 )
             shot = await _save_screenshot(page, account_id, "pwd_need_email_code")
             return LoginResult(
@@ -1198,13 +1241,43 @@ async def login_account_auto(
             is_risk_event=False,
         )
 
-    # Step 0: Pre-check mailbox baseline before touching proxy/browser (when mail_url is present)
+    headless = bool(settings.get("headless", False))
+    channel = str(settings.get("browser_channel") or "chrome")
+    mail_timeout = int(settings.get("mail_poll_timeout_sec", 75))
+    mail_interval = int(settings.get("mail_poll_interval_sec", 3))
+    viewport = random.choice(VIEWPORTS)
+
+    # Step 0: Pre-check mailbox baseline before touching muse.ai (when mail_url is present)
+    # On-demand L2 browser sniffing: enabled for mail-only / mail_first / already-learned domains;
+    # skipped during pre-check for unlearned password_first hybrid accounts until OTP is actually needed.
     baseline: MailSnapshot | None = None
     if mail_url:
+        allow_precheck_browser = (
+            (not password)
+            or (hybrid_pref == "mail_first")
+            or await mail_client.has_learned_rule(mail_url)
+        )
         try:
-            baseline = await mail_client.fetch_snapshot(mail_url)
+            baseline = await mail_client.fetch_snapshot(
+                mail_url,
+                email=email,
+                proxy_url=lease.proxy_url,
+                allow_browser=allow_precheck_browser,
+                browser_channel=channel,
+            )
+            if baseline.learned_template:
+                await log("info", f"已自动学习新接码站点接口模板并缓存复用 ({baseline.resolved_via})")
         except Exception as exc:
             await log("warn", f"接码基线预检失败（将继续尝试）: {str(exc)[:80]}")
+
+        if baseline and baseline.is_gated:
+            if not password:
+                return LoginResult(
+                    status=AccountStatus.NEED_VERIFY,
+                    reason=f"接码页触发人机验证或鉴权墙（未绕过）: {baseline.gate_reason}",
+                    is_risk_event=False,
+                )
+            await log("warn", f"备用接码页触发验证墙 ({baseline.gate_reason})，将优先尝试密码直登")
 
         if baseline and baseline.is_invalid_mailbox:
             if not password:
@@ -1228,12 +1301,6 @@ async def login_account_auto(
                 reason=f"邮箱预检发现 Meta 封禁/异常邮件: {baseline.subject} ({baseline.timestamp})",
                 is_risk_event=False,
             )
-
-    headless = bool(settings.get("headless", False))
-    channel = str(settings.get("browser_channel") or "chrome")
-    mail_timeout = int(settings.get("mail_poll_timeout_sec", 75))
-    mail_interval = int(settings.get("mail_poll_interval_sec", 3))
-    viewport = random.choice(VIEWPORTS)
 
     browser: Browser | None = None
     try:
@@ -1335,6 +1402,9 @@ async def login_account_auto(
                         mail_client=mail_client,
                         baseline=baseline,
                         log=log,
+                        email=email,
+                        proxy_url=lease.proxy_url,
+                        browser_channel=channel,
                     )
                     if switched:
                         return await _complete_otp_login(
@@ -1349,6 +1419,8 @@ async def login_account_auto(
                             mail_interval=mail_interval,
                             cancel_event=cancel_event,
                             log=log,
+                            email=email,
+                            browser_channel=channel,
                         )
                     if new_st == "verify":
                         shot = await _save_screenshot(page, account_id, "2fa_verify")
@@ -1432,6 +1504,8 @@ async def login_account_auto(
                     mail_interval=mail_interval,
                     cancel_event=cancel_event,
                     log=log,
+                    email=email,
+                    browser_channel=channel,
                 )
 
             if action == "use_otp":
@@ -1447,6 +1521,8 @@ async def login_account_auto(
                     mail_interval=mail_interval,
                     cancel_event=cancel_event,
                     log=log,
+                    email=email,
+                    browser_channel=channel,
                 )
 
             shot = await _save_screenshot(page, account_id, "unexpected_after_email")
@@ -1492,7 +1568,13 @@ async def login_account_human_assist(
     baseline: MailSnapshot | None = None
     if mail_url:
         try:
-            baseline = await mail_client.fetch_snapshot(mail_url)
+            baseline = await mail_client.fetch_snapshot(
+                mail_url,
+                email=email,
+                proxy_url=lease.proxy_url,
+                allow_browser=False,
+                browser_channel=channel,
+            )
         except Exception:
             pass
 
@@ -1575,7 +1657,13 @@ async def login_account_human_assist(
                 # Helpful log if a fresh email code arrives while the user is interacting
                 if mail_url:
                     try:
-                        snap = await mail_client.fetch_snapshot(mail_url)
+                        snap = await mail_client.fetch_snapshot(
+                            mail_url,
+                            email=email,
+                            proxy_url=lease.proxy_url,
+                            allow_browser=False,
+                            browser_channel=channel,
+                        )
                         if snap.code and snap.code != last_logged_code:
                             last_logged_code = snap.code
                             await log("success", f"[人工辅助] 检测到 {email} 收到新验证码: {snap.code}")

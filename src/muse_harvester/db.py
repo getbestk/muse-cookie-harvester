@@ -106,6 +106,15 @@ class Database:
                 message TEXT NOT NULL,
                 created_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS mail_rules (
+                host TEXT PRIMARY KEY,
+                mode TEXT NOT NULL DEFAULT 'http_template',
+                url_template TEXT NOT NULL DEFAULT '',
+                sample_url TEXT NOT NULL DEFAULT '',
+                fail_count INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL
+            );
             """
         )
 
@@ -603,3 +612,77 @@ class Database:
             rows = [dict(r) for r in await cur.fetchall()]
             rows.reverse()
             return rows
+
+    # ---------- Learned Mail Endpoint Rules ----------
+
+    async def get_mail_rule(self, host: str) -> dict[str, Any] | None:
+        key = host.strip().lower()
+        if not key:
+            return None
+        async with self.conn.execute("SELECT * FROM mail_rules WHERE host = ?", (key,)) as cur:
+            row = await cur.fetchone()
+            return dict(row) if row else None
+
+    async def list_mail_rules(self) -> list[dict[str, Any]]:
+        async with self.conn.execute("SELECT * FROM mail_rules ORDER BY updated_at DESC") as cur:
+            return [dict(r) for r in await cur.fetchall()]
+
+    async def upsert_mail_rule(
+        self,
+        host: str,
+        mode: str,
+        url_template: str = "",
+        sample_url: str = "",
+    ) -> dict[str, Any]:
+        key = host.strip().lower()
+        now = utc_now()
+        await self.conn.execute(
+            """
+            INSERT INTO mail_rules (host, mode, url_template, sample_url, fail_count, updated_at)
+            VALUES (?, ?, ?, ?, 0, ?)
+            ON CONFLICT(host) DO UPDATE SET
+                mode = excluded.mode,
+                url_template = excluded.url_template,
+                sample_url = excluded.sample_url,
+                fail_count = 0,
+                updated_at = excluded.updated_at
+            """,
+            (key, mode, url_template, sample_url, now),
+        )
+        await self.conn.commit()
+        return {
+            "host": key,
+            "mode": mode,
+            "url_template": url_template,
+            "sample_url": sample_url,
+            "fail_count": 0,
+            "updated_at": now,
+        }
+
+    async def record_mail_rule_failure(self, host: str, max_failures: int = 2) -> bool:
+        """Increment failure count for a learned rule; deletes it if threshold reached. Returns True if deleted."""
+        key = host.strip().lower()
+        row = await self.get_mail_rule(key)
+        if not row:
+            return False
+        next_fails = int(row.get("fail_count") or 0) + 1
+        if next_fails >= max_failures:
+            await self.conn.execute("DELETE FROM mail_rules WHERE host = ?", (key,))
+            await self.conn.commit()
+            return True
+        await self.conn.execute(
+            "UPDATE mail_rules SET fail_count = ?, updated_at = ? WHERE host = ?",
+            (next_fails, utc_now(), key),
+        )
+        await self.conn.commit()
+        return False
+
+    async def delete_mail_rule(self, host: str) -> int:
+        cur = await self.conn.execute("DELETE FROM mail_rules WHERE host = ?", (host.strip().lower(),))
+        await self.conn.commit()
+        return cur.rowcount
+
+    async def clear_mail_rules(self) -> int:
+        cur = await self.conn.execute("DELETE FROM mail_rules")
+        await self.conn.commit()
+        return cur.rowcount

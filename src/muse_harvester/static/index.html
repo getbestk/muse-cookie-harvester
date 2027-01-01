@@ -84,6 +84,7 @@
             <button class="success" id="btnResume" onclick="resumeBatch()" style="display:none;" data-i18n="btn.resume">▶ 继续</button>
             <button class="danger" id="btnStop" onclick="stopBatch()" style="display:none;" data-i18n="btn.stop">⏹ 停止</button>
             <button onclick="openImportModal()" data-i18n="btn.import">📥 导入账号</button>
+            <button onclick="openMailTestModal()" data-i18n="btn.mailTest">🧪 测试接码</button>
             <button onclick="validateAllCookies(false)" data-i18n="btn.validate">🔍 复检 Cookie</button>
             <button onclick="validateAllCookies(true)" data-i18n="btn.validateRequeue">🔄 复检并回队失效号</button>
           </div>
@@ -392,6 +393,50 @@
     </div>
   </div>
 
+  <!-- Mail Resolver Test & Learned Rules Modal -->
+  <div id="mailTestModal" class="modal-backdrop">
+    <div class="modal">
+      <div class="card-header">
+        <h3 class="card-title" data-i18n="modal.mailTestTitle">🧪 通用接码测试器 & 已学站点规则</h3>
+        <button class="sm" onclick="closeModal('mailTestModal')">✕</button>
+      </div>
+      <div class="field" style="margin-bottom:10px;">
+        <label data-i18n="modal.mailTestUrl">接码链接 (Mailbox Link)</label>
+        <input type="text" id="mailTestUrl" placeholder="https://..." />
+      </div>
+      <div class="field" style="margin-bottom:10px;">
+        <label data-i18n="modal.mailTestEmail">对应邮箱（可选，留空自动从链接提取）</label>
+        <input type="text" id="mailTestEmail" placeholder="user@example.com" />
+      </div>
+      <div class="toolbar" style="justify-content:space-between; margin-bottom:12px;">
+        <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;">
+          <input type="checkbox" id="mailTestAllowBrowser" checked />
+          <span data-i18n="modal.mailTestBrowser">未知 SPA 自动启用无头浏览器 + XHR 嗅探 (L2)</span>
+        </label>
+        <button class="primary" id="btnRunMailTest" onclick="runMailTest()" data-i18n="btn.runMailTest">▶ 测试接码</button>
+      </div>
+      <div id="mailTestResult" class="log-box" style="height:auto; max-height:190px; display:none; margin-bottom:14px;"></div>
+
+      <div class="card-header" style="margin-top:8px;">
+        <h4 class="card-title" style="font-size:13px;" data-i18n="modal.mailRulesTitle">已自动学习的接码域名规则（重启保留）</h4>
+        <button class="sm danger" onclick="clearMailRules()" data-i18n="btn.clearMailRules">清空全部规则</button>
+      </div>
+      <div style="overflow-x:auto; max-height:200px; overflow-y:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th data-i18n="th.ruleHost">域名</th>
+              <th data-i18n="th.ruleMode">模式</th>
+              <th data-i18n="th.ruleTpl">学到的接口模板</th>
+              <th data-i18n="th.actions">操作</th>
+            </tr>
+          </thead>
+          <tbody id="mailRulesTbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
   <!-- Preview Modal (Screenshot / Cookie) -->
   <div id="previewModal" class="modal-backdrop">
     <div class="modal">
@@ -404,6 +449,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script src="/static/app.js?v=3"></script>
+  <script src="/static/app.js?v=4"></script>
 </body>
 </html>

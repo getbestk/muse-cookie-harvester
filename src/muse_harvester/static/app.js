@@ -39,6 +39,9 @@ const I18N = {
     "btn.resume": "▶ 继续",
     "btn.stop": "⏹ 停止",
     "btn.import": "📥 导入账号",
+    "btn.mailTest": "🧪 测试接码",
+    "btn.runMailTest": "▶ 测试接码",
+    "btn.clearMailRules": "清空全部规则",
     "btn.validate": "🔍 复检 Cookie",
     "btn.validateRequeue": "🔄 复检并回队失效号",
     "btn.refresh": "刷新",
@@ -126,6 +129,16 @@ const I18N = {
     "modal.importFiles": "方式 1：选择一个或多个 .txt 文件（支持 接码URL / 密码 / 密码+接码URL 及带「账号：/密码：」前缀格式，同邮箱自动合并补全）",
     "modal.importText": "方式 2：直接粘贴文本（支持 邮箱----接码URL / 邮箱----密码 / 邮箱----密码----接码URL / 邮箱:密码）",
     "modal.importExisting": "如果文件第 3 列已包含旧 Cookie JSON，先直接导入以便批量复检有效性（不勾选则全部设为待重新登录）",
+    "modal.mailTestTitle": "🧪 通用接码测试器 & 已学站点规则",
+    "modal.mailTestUrl": "接码链接 (Mailbox Link)",
+    "modal.mailTestEmail": "对应邮箱（可选，留空自动从链接提取）",
+    "modal.mailTestBrowser": "未知 SPA 自动启用无头浏览器 + XHR 嗅探 (L2)",
+    "modal.mailRulesTitle": "已自动学习的接码域名规则（重启保留）",
+    "th.ruleHost": "域名",
+    "th.ruleMode": "模式",
+    "th.ruleTpl": "学到的接口模板",
+    "msg.noRules": "暂无已学域名规则（遇到未知 SPA 接码站时会自动学习并缓存）",
+    "act.delete": "删除",
     "msg.noWorkers": "当前无活跃 Worker。点击「开始处理待跑账号」启动并发任务。",
     "msg.validating": "正在批量复检 Cookie...",
     "msg.noAccounts": "暂无账号，请点击上方「导入账号」上传 TXT 文件。",
@@ -179,6 +192,9 @@ const I18N = {
     "btn.resume": "▶ Resume",
     "btn.stop": "⏹ Stop",
     "btn.import": "📥 Import Accounts",
+    "btn.mailTest": "🧪 Test Mailbox",
+    "btn.runMailTest": "▶ Test Link",
+    "btn.clearMailRules": "Clear All Rules",
     "btn.validate": "🔍 Validate Cookies",
     "btn.validateRequeue": "🔄 Validate & Requeue Expired",
     "btn.refresh": "Refresh",
@@ -266,6 +282,16 @@ const I18N = {
     "modal.importFiles": "Option 1: Select .txt files (mail URL, password, or hybrid + labeled lines; existing emails merge credentials)",
     "modal.importText": "Option 2: Paste lines directly (email----mail_url / email----password / email----password----mail_url / email:password)",
     "modal.importExisting": "Import existing Cookie JSON from column 3 (if present) for immediate validation instead of re-logging in",
+    "modal.mailTestTitle": "🧪 Universal Mailbox Tester & Learned Rules",
+    "modal.mailTestUrl": "Mailbox Link",
+    "modal.mailTestEmail": "Email (optional, auto-detected from URL)",
+    "modal.mailTestBrowser": "Auto-run Headless Browser + XHR Sniffing (L2) for unknown SPA sites",
+    "modal.mailRulesTitle": "Learned Domain Endpoint Rules (persisted locally)",
+    "th.ruleHost": "Domain",
+    "th.ruleMode": "Mode",
+    "th.ruleTpl": "Learned API Template",
+    "msg.noRules": "No learned domain rules yet (auto-discovered when encountering unknown SPA mailbox sites)",
+    "act.delete": "Delete",
     "msg.noWorkers": "No active workers. Click 'Start Pending Batch' to begin.",
     "msg.validating": "Validating stored cookies...",
     "msg.noAccounts": "No accounts yet. Click 'Import Accounts' above to upload TXT files.",
@@ -653,6 +679,93 @@ function openImportModal() {
   document.getElementById("importFiles").value = "";
   document.getElementById("importText").value = "";
   document.getElementById("importModal").classList.add("open");
+}
+
+// Mail Resolver tester modal
+async function openMailTestModal() {
+  document.getElementById("mailTestResult").style.display = "none";
+  document.getElementById("mailTestModal").classList.add("open");
+  await loadMailRules();
+}
+
+function renderMailRules(items) {
+  const tbody = document.getElementById("mailRulesTbody");
+  if (!tbody) return;
+  if (!items || !items.length) {
+    tbody.innerHTML = `<tr><td colspan="4" class="muted" style="text-align:center; padding:14px;">${esc(t("msg.noRules"))}</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = items
+    .map(
+      (r) => `
+      <tr>
+        <td class="mono">${esc(r.host)}</td>
+        <td><span class="cred-tag ${r.mode === "http_template" ? "cred-mail" : "cred-password"}">${esc(r.mode)}</span></td>
+        <td class="mono truncate" title="${esc(r.url_template || "-")}">${esc(r.url_template || "(browser_dom)")}</td>
+        <td><button class="sm danger" onclick="deleteMailRule('${esc(r.host)}')">${esc(t("act.delete"))}</button></td>
+      </tr>`
+    )
+    .join("");
+}
+
+async function loadMailRules() {
+  try {
+    const data = await api("/api/mail/rules");
+    renderMailRules(data.items || []);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+async function deleteMailRule(host) {
+  const data = await api(`/api/mail/rules/${encodeURIComponent(host)}`, { method: "DELETE" });
+  renderMailRules(data.items || []);
+  toast(currentLang === "zh" ? `已删除规则: ${host}` : `Deleted rule: ${host}`);
+}
+
+async function clearMailRules() {
+  await api("/api/mail/rules", { method: "DELETE" });
+  renderMailRules([]);
+  toast(currentLang === "zh" ? "已清空所有已学接码规则" : "Cleared all learned mail rules");
+}
+
+async function runMailTest() {
+  const mail_url = document.getElementById("mailTestUrl").value.trim();
+  const email = document.getElementById("mailTestEmail").value.trim();
+  const allow_browser = document.getElementById("mailTestAllowBrowser").checked;
+  const btn = document.getElementById("btnRunMailTest");
+  const out = document.getElementById("mailTestResult");
+  if (!mail_url) return toast(currentLang === "zh" ? "请先粘贴接码链接" : "Enter a Mailbox Link first");
+
+  btn.disabled = true;
+  out.style.display = "block";
+  out.innerHTML = `<div class="muted">${currentLang === "zh" ? "正在探测接码链接（未知 SPA 站点首次可能需要 5~10 秒）..." : "Testing mailbox link (L2 sniffing may take 5-10s)..."}</div>`;
+  try {
+    const res = await api("/api/mail/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mail_url, email, allow_browser }),
+    });
+    const lines = [];
+    lines.push(`<div><strong>Via:</strong> <span class="cred-tag cred-mail">${esc(res.resolved_via || "-")}</span></div>`);
+    if (res.is_gated) {
+      lines.push(`<div class="log-error"><strong>Mailbox Gate:</strong> ${esc(res.gate_reason)}</div>`);
+    } else if (res.is_invalid_mailbox) {
+      lines.push(`<div class="log-error"><strong>Invalid Mailbox:</strong> ${esc(res.invalid_reason)}</div>`);
+    } else {
+      lines.push(`<div><strong>Code:</strong> <span class="log-success">${esc(res.code || "(none)")}</span> | <strong>Time:</strong> ${esc(res.timestamp || "-")}</div>`);
+      lines.push(`<div><strong>Subject:</strong> ${esc(res.subject || "-")}</div>`);
+      if (res.is_suspended_notice) lines.push(`<div class="log-warn"><strong>Warning:</strong> Detected Meta suspension/verify email!</div>`);
+      if (res.learned_template) lines.push(`<div class="log-success"><strong>Learned L3 Template:</strong> ${esc(res.learned_template)}</div>`);
+      if (res.body_preview) lines.push(`<div class="muted" style="margin-top:4px;">${esc(res.body_preview)}</div>`);
+    }
+    out.innerHTML = lines.join("");
+    if (res.rules) renderMailRules(res.rules);
+  } catch (e) {
+    out.innerHTML = `<div class="log-error">${esc(e.message)}</div>`;
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 function closeModal(id) {

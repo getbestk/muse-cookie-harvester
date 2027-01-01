@@ -96,3 +96,10 @@ class ProxyToggleRequest(BaseModel):
 
 class SettingsUpdateRequest(BaseModel):
     settings: dict[str, Any]
+
+
+class MailTestRequest(BaseModel):
+    mail_url: str
+    email: str = ""
+    allow_browser: bool = True
+    use_proxy_fallback: bool = True

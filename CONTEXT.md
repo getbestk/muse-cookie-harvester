@@ -15,8 +15,20 @@ The authentication material supplied for an Account: a Mailbox Link, a Password,
 _Avoid_: Secret, Auth Info, Account Line
 
 **Mailbox Link**:
-A per-account HTTP endpoint (direct HTML/JSON or SPA `/a/<token>` resolving to `/api/v1/code/<token>?format=json`) queried to inspect mailbox notices before login and to poll for newly arrived 6–8 digit email verification codes.
+A per-account HTTP endpoint (direct HTML/JSON, SPA, or third-party temporary mailbox viewer) queried to inspect mailbox notices before login and to poll for newly arrived 6–8 digit email verification codes.
 _Avoid_: Mail API, OTP URL, Code Link
+
+**Mailbox Resolver**:
+The tiered resolution pipeline that reads a Mailbox Link via fast HTTP first, falls back to headless browser rendering and XHR sniffing for unknown SPA sites, and reuses learned JSON endpoints.
+_Avoid_: Mail Scraper, Mail Plugin
+
+**Learned Endpoint Rule**:
+A locally persisted domain-level URL template discovered via XHR sniffing so subsequent polls for the same mailbox provider run over fast HTTP without launching a browser.
+_Avoid_: Cached API, Site Hack
+
+**Mailbox Gate**:
+A CAPTCHA, Turnstile, or authentication wall presented by the mailbox provider itself that stops automated polling immediately without attempting any bypass.
+_Avoid_: Mail Error, Mail Captcha
 
 **Password**:
 A static login secret associated with an Account, stored locally for login and re-harvesting but masked in routine operator views and omitted from logs.

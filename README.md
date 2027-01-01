@@ -23,18 +23,21 @@ A local, risk-aware batch login (**password / email OTP / hybrid credentials**) 
   - Supports **2–3 concurrent browser windows** where each worker holds an **exclusive exit node lease** (never sharing the same exit IP concurrently).
   - Automatically matches browser timezone & locale to the node's region, filters subscription info rows & optional HK nodes, and also supports fixed local proxy or custom proxy lists (`ip:port:user:pass`, `socks5://...`).
   - Cross-platform (`Windows / macOS / Linux`) with one-click `mihomo` downloader (`python -m muse_harvester.download_mihomo` or button in UI).
-- **Anti-Detect Adaptive Login (Password + Email OTP + Hybrid)**
+- **Anti-Detect Adaptive Login (Password + Email OTP + Hybrid + Email 2FA)**
   - Powered by [Patchright](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-python) with isolated fresh browser contexts per account and human-like typing cadence.
-  - Supports **mail-only**, **password-only**, and **hybrid (password + backup mailbox link)** accounts with configurable preference (`password_first` by default, clicking `Enter password instead` when prompted, and automatically polling the backup mailbox link if a secondary 6–8 digit email verification code is requested).
-  - Captures a mailbox baseline **before** login so stale OTP codes are never reused. Supports XMmail HTML endpoints, generic JSON APIs, and SPA `/a/<token>` viewers (auto-resolving `/api/v1/code/<token>?format=json`).
+  - Supports **mail-only**, **password-only**, and **hybrid (password + backup mailbox link)** accounts with an instant-save **Mode: Password First / Mail OTP First** switcher right in the main toolbar; automatically switches via `Use password instead` / `Try another way -> Email` when prompted, resolves secondary 6–8 digit email challenges, and performs up to one `Resend code` retry on expired/incorrect codes.
+- **Tiered Universal Mailbox Resolver (Auto-Compatible with Unknown Sites)**
+  - **L1 Fast HTTP**: built-in support for XMmail HTML, generic JSON APIs, SPA `/a/<token>` viewers (`/api/v1/code/<token>?format=json`), and `tempmail.plus`, with direct-first networking and automatic proxy fallback.
+  - **L2 On-Demand Browser Rendering & XHR Sniffing**: automatically opens unknown JS SPA mailbox sites in headless Patchright, sniffing JSON XHR responses and rendered DOM while immediately halting on any **Mailbox Gate** (CAPTCHA/Turnstile/password wall) without bypassing.
+  - **L3 Learned Domain Rules**: generalizes verified XHR URLs into `{email}`/`{token}` templates persisted in local SQLite (auto-invalidating if a provider changes), plus a **🧪 Test Mailbox** modal in the Web UI to test new links and manage learned rules.
   - Optional pre-login mailbox check: detects Meta human-verification / 30-day suspension notices or invalid mailbox aliases before opening a browser, preserving proxy IP reputation.
 - **Categorized Failure Tracking, Two-Level Circuit Breaker & Human Assist**
-  - Classifies accounts into `success`, `need_verify`, `need_2fa`, `wrong_password`, `invalid_or_banned`, `mail_timeout`, `proxy_error`, and `unknown_error` — automatically saving failure screenshots for inspection and skipping `Add card` prompts.
-  - **Auto-retry & Circuit Breaker**: automatically switches nodes on proxy/network errors; cools down individual nodes after consecutive risk hits; pauses the whole batch when cross-node risk hits exceed the global threshold (`wrong_password` and account bans never trip risk breakers).
-  - **Headed Human-Assist Mode**: click **Assist** on any `need_verify` account to open a headed browser window (auto-prefilling email and password), complete verification yourself, and let the tool automatically harvest & save the cookies.
-- **Cookie Validation, Multi-Format Export & `muse2api` Integration**
-  - Batch-validates stored cookies against `GET https://muse.ai/api/session` and optionally requeues expired accounts.
-  - Exports `muse2api` batch format (`email | hatch_sess=...`), Cookie Header lines, full JSON (`raw_cookies` + core cookie dict), and categorized failed account lists — or pushes directly to a `muse2api` Admin API (`POST /admin/accounts`).
+  - Classifies accounts into `success`, `need_verify`, `need_2fa`, `wrong_password`, `invalid_or_banned`, `mail_timeout`, `proxy_error`, and `unknown_error` — saving failure screenshots, flagging `Add card` and post-login Meta Checkpoints (`checkpoint_required`) as `need_verify`, and flagging `vm_state=DISABLED` as `invalid_or_banned`.
+  - **Auto-retry & Circuit Breaker**: automatically switches nodes on proxy/network errors; cools down individual nodes after consecutive risk hits; pauses the whole batch when cross-node risk hits exceed the global threshold (`wrong_password`, `need_2fa`, and account bans never trip risk breakers).
+  - **Headed Human-Assist Mode**: click **Assist** on any `need_verify` account to open a headed browser window (auto-prefilling email and password, keeping the window open through Meta Checkpoints until `/api/session` confirms an active assigned workspace) and automatically harvest full cookies.
+- **Strict Cookie Validation, Valid-Only / Selected Export & `muse2api` Integration**
+  - Strictly validates stored cookies against `GET https://muse.ai/api/session` (rejecting `checkpoint_required`, `unavailable`, and `vm_state=DISABLED`) and optionally requeues expired accounts.
+  - Exports and `muse2api` pushes **default strictly to `success` + valid (`cookie_valid=1`) accounts** and support **checked/selected account export & push** from both the Accounts tab and Export tab; exports `muse2api` batch format (`email | hatch_sess=...`), Cookie Header lines, full JSON, and re-importable dynamic failed-account lists.
 - **SQLite Persistence & Local Data Privacy**
   - Deduplicates across multiple `.txt` imports by email, supports pause/resume/checkpoint recovery, and stores all runtime state (`data/` & `bin/`) inside `.gitignore`-excluded directories.
 
@@ -91,7 +94,19 @@ user4@example.net----https://mail.example.com/api/mail/demo-uuid-0004----[{"name
 ### Supported Mail API Formats
 - **XMmail HTML** pages containing `.mail-subject`, `.meta-value` timestamp, and `.mail-content`
 - **SPA Mailbox Viewers** (`/a/<token>`) auto-resolved to `/api/v1/code/<token>?format=json` (6–8 digit codes & invalid-alias detection)
-- **Generic JSON** responses returning `{subject, date/time/received_at, text/body/html, code}` (or wrapped under `data` / `messages` / `mails` / `items`)
+- **`tempmail.plus`** (`https://tempmail.plus/en/?<email>`, `?email=...&epin=...`, `#!<email>`) via `/api/mails` + detail fetch
+- **Generic JSON** responses returning `{subject, date/time/received_at, text/body/html, code}` (or wrapped under `mail_list` / `data` / `messages` / `mails` / `items`)
+- **Unknown JS SPA Mailbox Sites** via automatic **L2 Headless Browser + XHR Sniffing** and persisted **L3 Learned Endpoint Rules** (halting safely on any CAPTCHA/auth **Mailbox Gate**)
+
+---
+
+## Architecture & Docs
+
+- Domain glossary: [CONTEXT.md](./CONTEXT.md)
+- Architecture Decision Records:
+  - [ADR-0001: Hybrid Credentials & Adaptive Login](./docs/adr/0001-hybrid-credentials-and-adaptive-login.md)
+  - [ADR-0002: Email Challenges vs External 2FA & OTP Retry](./docs/adr/0002-email-challenge-vs-external-2fa.md)
+  - [ADR-0003: Tiered Universal Mailbox Resolver](./docs/adr/0003-tiered-universal-mailbox-resolver.md)
 
 ---
 

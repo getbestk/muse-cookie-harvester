@@ -117,3 +117,28 @@ async def test_db_migrates_legacy_schema_without_password(tmp_path: Path):
     assert rows[0]["password"] == ""
     assert rows[0]["mail_url"] == "https://mail.example.com/old"
     await db.close()
+
+
+@pytest.mark.asyncio
+async def test_db_mail_rules_persistence_and_auto_invalidation(tmp_path: Path):
+    db = Database(tmp_path / "rules.db")
+    await db.init()
+
+    await db.upsert_mail_rule(
+        "newmail.example.com",
+        mode="http_template",
+        url_template="https://newmail.example.com/api/get?e={email_encoded}",
+        sample_url="https://newmail.example.com/u/a@example.com",
+    )
+    rule = await db.get_mail_rule("NEWMAIL.EXAMPLE.COM")
+    assert rule is not None
+    assert rule["mode"] == "http_template"
+    assert rule["fail_count"] == 0
+
+    # 1st failure increments fail_count; 2nd failure auto-deletes rule so L2 can re-learn
+    assert await db.record_mail_rule_failure("newmail.example.com", max_failures=2) is False
+    assert (await db.get_mail_rule("newmail.example.com"))["fail_count"] == 1
+    assert await db.record_mail_rule_failure("newmail.example.com", max_failures=2) is True
+    assert await db.get_mail_rule("newmail.example.com") is None
+
+    await db.close()

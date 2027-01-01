@@ -56,7 +56,7 @@ class BatchOrchestrator:
         self.db = db
         self.proxy_manager = proxy_manager
         self.event_bus = event_bus
-        self.mail_client = MailClient()
+        self.mail_client = MailClient(db=db)
 
         self._run_task: asyncio.Task[None] | None = None
         self._assist_tasks: dict[int, asyncio.Task[None]] = {}

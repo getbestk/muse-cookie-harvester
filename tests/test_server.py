@@ -155,6 +155,28 @@ def test_fastapi_endpoints_import_and_export(tmp_path: Path, monkeypatch: pytest
         assert up.status_code == 200
         assert up.json()["parsed_nodes"] == 1
 
+        # Mail tester & learned rules endpoints
+        mt = client.post("/api/mail/test", json={"mail_url": "https://mail.example.com/a/u1@example.com"})
+        assert mt.status_code == 200
+        assert mt.json()["code"] == "839204"
+
+        asyncio.run(
+            test_db.upsert_mail_rule(
+                "learned.example.com",
+                mode="http_template",
+                url_template="https://learned.example.com/api/{email_encoded}",
+                sample_url="https://learned.example.com/u/a@example.com",
+            )
+        )
+        rules_res = client.get("/api/mail/rules")
+        assert rules_res.status_code == 200
+        assert len(rules_res.json()["items"]) == 1
+
+        del_res = client.delete("/api/mail/rules/learned.example.com")
+        assert del_res.status_code == 200
+        assert del_res.json()["deleted"] == 1
+        assert del_res.json()["items"] == []
+
 
 def test_choose_auth_action_strategy():
     # Hybrid with password_first (default): switch from OTP to password; use password directly on password prompt
